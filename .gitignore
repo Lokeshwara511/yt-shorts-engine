@@ -5,3 +5,5 @@ output/
 __pycache__/
 *.pyc
 .venv/
+phase1_preview/
+.DS_Store
