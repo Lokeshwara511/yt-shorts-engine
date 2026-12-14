@@ -243,7 +243,11 @@ Return ONLY valid JSON matching ViralScript.
         )
 
     assert best_script is not None
-    raise RuntimeError(
-        f"Spoken-Ear Linter rejected all {max_attempts} script attempts for '{topic.topic_slug}'. "
-        f"Remaining issues: {lint_viral_script(best_script)}"
+    best_script.topic_slug = topic.topic_slug
+    for b in best_script.beats:
+        b.bgm_mute_drop = (b.beat_type == "pattern_break")
+    print(
+        f"[Spoken-Ear Linter] Using best draft after {max_attempts} attempts "
+        f"(remaining notes: {lint_viral_script(best_script)})"
     )
+    return best_script

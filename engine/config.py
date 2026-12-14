@@ -59,10 +59,11 @@ HUMAN_SCALE_ANALOGY_PATTERNS = [
 ]
 
 MEASUREMENT_PATTERN = (
-    r"\b\d[\d,\.]*\s*"
+    r"(?<![A-Za-z0-9_])\d[\d,\.]*\s*"
     r"(?:%|percent|°\s?[cf]|degrees?|celsius|fahrenheit|kelvin|mm|cm|m|km|"
     r"meters?|metres?|microns?|nanometers?|nm|tons?|tonnes?|kg|grams?|g|"
-    r"years?|centuries|seconds?|ms|bar|psi|mpa|gpa|kn|mw|kw|hz|khz|mach|x|times|lbs?|pounds?|feet|ft|inches?)\b"
+    r"years?|centuries|seconds?|ms|bar|psi|kpa|mpa|gpa|kn|mw|kw|hz|khz|mach|db|x|times|lbs?|pounds?|feet|ft|inches?)"
+    r"(?![A-Za-z0-9_])"
 )
 
 PHONETIC_MAP_BHARAT = {
