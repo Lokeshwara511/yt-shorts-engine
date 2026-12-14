@@ -22,11 +22,20 @@ jobs:
 
       - name: Install FFmpeg, eSpeak & Dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu espeak-ng libsndfile1
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu fonts-liberation fonts-noto-core espeak-ng libsndfile1
           pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
           pip install --no-cache-dir -r requirements.txt
           pip install --no-cache-dir "kokoro>=0.9.4" soundfile numpy
 
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+      - name: Install Playwright Chromium
+        run: |
+          playwright install chromium
+          playwright install-deps chromium
       - name: Restore YouTube OAuth Tokens
         run: |
           mkdir -p tokens

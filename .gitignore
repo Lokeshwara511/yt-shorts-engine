@@ -7,3 +7,4 @@ __pycache__/
 .venv/
 phase1_preview/
 .DS_Store
+phase2_preview/
