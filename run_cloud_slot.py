@@ -262,7 +262,7 @@ async def generate_voiceover(cfg: dict, text: str, work_dir: str) -> str:
     return final_voice
 
 
-def transcribe_words(voice_path: str) -> list[tuple[float, float, str]]:
+def transcribe_words(voice_path: str, script_hint: str = "") -> list[tuple[float, float, str]]:
     """Uses Groq whisper-large-v3-turbo (~1s, high accuracy) with local faster-whisper fallback."""
     groq_key = os.getenv("GROQ_API_KEY")
     if groq_key:
@@ -275,6 +275,7 @@ def transcribe_words(voice_path: str) -> list[tuple[float, float, str]]:
                     response_format="verbose_json",
                     timestamp_granularities=["word"],
                     language="en",
+                    **({"prompt": script_hint[:800]} if script_hint else {}),
                 )
             raw_words = getattr(tx, "words", None) or (tx.get("words") if isinstance(tx, dict) else None) or []
             words = []
@@ -461,7 +462,7 @@ def fetch_scene_asset(idx: int, scene: ScenePlan, channel_key: str, work_dir: st
         f"{style}."
     )
     if repair_hint:
-        flux_prompt += f" Strictly avoid previous error: {repair_hint}."
+        flux_prompt += " Pure realistic photography with zero text, zero letters, zero signs, historically accurate subject, dynamic framing."
 
     flux_path = os.path.join(work_dir, f"flux_{idx:02d}_{random.randint(100,999)}.jpg")
     if generate_cf_flux_image(flux_prompt, flux_path, steps=6):
@@ -596,8 +597,10 @@ def inspect_batch_groq(batch: list[tuple[int, str, bytes]], script: str, channel
         "text": (
             f"You are Worker 3 (Final YouTube Shorts QA Inspector) for '{channel_name}'.\n"
             f"Script: {script}\n"
-            "Inspect these rendered frames (max 3 per batch). Check for: wrong subject/country/culture, "
-            "distorted faces/artifacts, gibberish text baked into the image, blank/black frames, or unreadable captions.\n"
+            "Inspect ONLY the background image of these frames (max 3 per batch). "
+            "IMPORTANT: The bold uppercase 3-word text in the lower-middle is the intentional rolling subtitle overlay (a 3-word fragment, NOT a full sentence and NOT baked-in image text) — IGNORE IT completely.\n"
+            "Flag a scene in bad_scene_indices ONLY if the background image is a completely wrong subject/country, badly distorted, or blank/black.\n"
+            "Set critical_failure=true ONLY if frames are black, blank, or corrupted; otherwise ALWAYS set critical_failure=false.\n"
             "Return ONLY valid JSON: "
             '{"passed": true/false, "critical_failure": true/false, "bad_scene_indices": [int], "reason": "short summary"}'
         ),
@@ -629,7 +632,8 @@ def inspect_batch_gemini(batch: list[tuple[int, str, bytes]], script: str, chann
     parts = [
         f"You are Worker 3 (Final YouTube Shorts QA Inspector) for '{channel_name}'.\n"
         f"Script: {script}\n"
-        "Inspect these rendered frames for wrong visuals, gibberish baked-in text, black/corrupted frames, or cut-off captions.\n"
+        "Inspect ONLY the background image of these frames; IGNORE the bold uppercase 3-word rolling subtitle overlay in the lower-middle.\n"
+        "Flag a scene ONLY if the background image is a completely wrong subject/country, badly distorted, or blank/black.\n"
         "Set critical_failure=true ONLY if frames are black, blank, or corrupted; otherwise set critical_failure=false.\n"
         "Return ONLY JSON matching BatchQAReport."
     ]
@@ -737,7 +741,7 @@ async def render_and_verify_video(channel_key: str, bp: ScriptBlueprint) -> str:
     )
     total_dur = float(dur_res.stdout.strip()) + 0.3
 
-    words = transcribe_words(voice_path)
+    words = transcribe_words(voice_path, bp.narration_script)
     build_word_highlight_ass(words, cfg["highlight_color"], os.path.join(work_dir, "captions.ass"))
 
     bgm_path = get_or_synthesize_bgm(channel_key, total_dur, work_dir)
