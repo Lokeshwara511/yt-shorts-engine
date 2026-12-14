@@ -309,6 +309,7 @@ def generate_cf_flux_image(prompt: str, out_path: str, steps: int = 6) -> bool:
     account_id = os.getenv("CF_ACCOUNT_ID", "").strip()
     api_token = os.getenv("CF_API_TOKEN", "").strip()
     if not account_id or not api_token:
+        print("  [CF FLUX] Skipped: CF_ACCOUNT_ID or CF_API_TOKEN secret is not set in GitHub.")
         return False
 
     url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{CF_FLUX_MODEL}"
@@ -583,6 +584,7 @@ def inspect_batch_groq(batch: list[tuple[int, str, bytes]], script: str, channel
             model=GROQ_VISION_MODEL,
             messages=[{"role": "user", "content": content}],
             response_format={"type": "json_object"},
+            max_tokens=200,
             temperature=0.1,
         )
         return BatchQAReport.model_validate_json(strip_json_fences(resp.choices[0].message.content))
@@ -599,6 +601,7 @@ def inspect_batch_gemini(batch: list[tuple[int, str, bytes]], script: str, chann
         f"You are Worker 3 (Final YouTube Shorts QA Inspector) for '{channel_name}'.\n"
         f"Script: {script}\n"
         "Inspect these rendered frames for wrong visuals, gibberish baked-in text, black/corrupted frames, or cut-off captions.\n"
+        "Set critical_failure=true ONLY if frames are black, blank, or corrupted; otherwise set critical_failure=false.\n"
         "Return ONLY JSON matching BatchQAReport."
     ]
     for idx, cue, img_bytes in batch:
