@@ -489,7 +489,7 @@ def mix_audio_with_mute_drop(
     bgm_filters = [
         f"atrim=0:{duration_sec:.4f}",
         "asetpts=PTS-STARTPTS",
-        "loudnorm=I=-35:TP=-10:LRA=7",
+        "loudnorm=I=-15:TP=-2:LRA=7,volume=-20dB",
     ]
     if mute_drop_window is not None:
         m_start, m_end = mute_drop_window
