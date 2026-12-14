@@ -311,7 +311,7 @@ def generate_cf_flux_image(prompt: str, out_path: str, steps: int = 6) -> bool:
     if not account_id or not api_token:
         return False
 
-    url = f"[https://api.cloudflare.com/client/v4/accounts/](https://api.cloudflare.com/client/v4/accounts/){account_id}/ai/run/{CF_FLUX_MODEL}"
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{CF_FLUX_MODEL}"
     try:
         resp = requests.post(
             url,
@@ -346,7 +346,7 @@ def fetch_fallback_stock(idx: int, scene: ScenePlan, channel_key: str, work_dir:
     # 1. Wikimedia Commons photo
     try:
         resp = requests.get(
-            "[https://commons.wikimedia.org/w/api.php](https://commons.wikimedia.org/w/api.php)",
+            "https://commons.wikimedia.org/w/api.php",
             headers=WIKI_HEADERS,
             params={
                 "action": "query", "generator": "search",
@@ -378,7 +378,7 @@ def fetch_fallback_stock(idx: int, scene: ScenePlan, channel_key: str, work_dir:
     if pexels_key:
         try:
             resp = requests.get(
-                "[https://api.pexels.com/videos/search](https://api.pexels.com/videos/search)",
+                "https://api.pexels.com/videos/search",
                 headers={"Authorization": pexels_key},
                 params={"query": scene.stock_query, "orientation": "portrait", "per_page": 4},
                 timeout=20,
@@ -403,13 +403,13 @@ def fetch_fallback_stock(idx: int, scene: ScenePlan, channel_key: str, work_dir:
     if pixabay_key:
         clean_q = " ".join(scene.stock_query.split()[:3])
         resp = requests.get(
-            f"[https://pixabay.com/api/videos/?key=](https://pixabay.com/api/videos/?key=){pixabay_key}&q={requests.utils.quote(clean_q)}&per_page=5",
+            f"https://pixabay.com/api/videos/?key={pixabay_key}&q={requests.utils.quote(clean_q)}&per_page=5",
             timeout=20,
         )
         hits = resp.json().get("hits", []) if resp.status_code == 200 else []
         if not hits:
             fb = requests.get(
-                f"[https://pixabay.com/api/videos/?key=](https://pixabay.com/api/videos/?key=){pixabay_key}&q=architecture+science&per_page=8",
+                f"https://pixabay.com/api/videos/?key={pixabay_key}&q=architecture+science&per_page=8",
                 timeout=20,
             )
             hits = fb.json().get("hits", [])
@@ -762,7 +762,7 @@ def clean_yt_text(text: str, max_len: int) -> str:
 def upload_to_youtube(channel_key: str, video_path: str, meta: ViralMetadata):
     token_path = CHANNELS[channel_key]["token_path"]
     creds = Credentials.from_authorized_user_file(
-        token_path, ["[https://www.googleapis.com/auth/youtube.upload](https://www.googleapis.com/auth/youtube.upload)"]
+        token_path, ["https://www.googleapis.com/auth/youtube.upload"]
     )
     youtube = build("youtube", "v3", credentials=creds)
 
@@ -793,7 +793,7 @@ def upload_to_youtube(channel_key: str, video_path: str, meta: ViralMetadata):
     media = MediaFileUpload(video_path, mimetype="video/mp4", resumable=True)
     req = youtube.videos().insert(part="snippet,status,localizations", body=body, media_body=media)
     resp = req.execute()
-    print(f"Uploaded to {CHANNELS[channel_key]['name']} ({len(localizations)} languages) -> [https://youtube.com/shorts/](https://youtube.com/shorts/){resp['id']}")
+    print(f"Uploaded to {CHANNELS[channel_key]['name']} ({len(localizations)} languages) -> https://youtube.com/shorts/{resp['id']}")
     print(f"Suggested Pinned Comment: {meta.pinned_comment}")
 
 
