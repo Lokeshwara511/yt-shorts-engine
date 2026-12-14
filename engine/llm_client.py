@@ -30,8 +30,9 @@ def strip_json_fences(raw: str) -> str:
 
 
 def call_structured_llm(prompt: str, schema_cls: Type[T], temperature: float = 0.7) -> T:
+    prefer_gemini = os.getenv("PREFER_GEMINI", "").strip().lower() in {"1", "true", "yes"}
     gemini_key = os.getenv("GEMINI_API_KEY")
-    if gemini_key:
+    if gemini_key and prefer_gemini:
         client = genai.Client(api_key=gemini_key)
         for attempt in range(2):
             for model_id in GEMINI_FREE_MODELS:
