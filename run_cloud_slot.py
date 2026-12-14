@@ -6,7 +6,9 @@ import sqlite3
 import subprocess
 from datetime import datetime, timezone
 import edge_tts
+import numpy as np
 import requests
+import soundfile as sf
 from faster_whisper import WhisperModel
 from google import genai
 from google.genai import types
@@ -20,26 +22,32 @@ CHANNELS = {
     "bharat": {
         "name": "Bharat Unfolded",
         "token_path": "tokens/token_bharat.json",
-        "voice": "en-IN-PrabhatNeural",
+        "tts_engine": "edge",
+        "voice": "en-US-GuyNeural",
+        "rate": "+10%",
         "subtitle_color": "&H0000D7FF",
         "niche_prompt": (
             "Indian history, ancient architecture, temple engineering, or lost Indian scientific "
-            "knowledge. Tell a gripping 4-act micro-story (Hook -> Context -> Twist -> Takeaway) "
-            "in 105-125 words."
+            "knowledge. Tell a gripping 4-act micro-story (Pattern-Interrupt Hook -> Context -> "
+            "Mind-Blowing Twist -> Punchy Takeaway) in 105-125 words."
         ),
     },
     "engineered": {
         "name": "Engineered Truth",
         "token_path": "tokens/token_engineered.json",
-        "voice": "en-US-AndrewNeural",
+        "tts_engine": "kokoro",
+        "voice": "am_michael",
+        "speed": 1.12,
         "subtitle_color": "&H00FFFF00",
         "niche_prompt": (
             "Everyday science, engineering, ISRO space tech, railways, or software/hardware "
-            "mechanics under the hood. Tell a sharp 4-act micro-story (Hook -> Mechanism -> "
-            "Surprising Detail -> Takeaway) in 105-125 words."
+            "mechanics under the hood. Tell a sharp 4-act micro-story (Pattern-Interrupt Hook -> "
+            "Mechanism -> Surprising Detail -> Punchy Takeaway) in 105-125 words."
         ),
     },
 }
+
+XFADE_TRANSITIONS = ["smoothleft", "fade", "smoothup", "dissolve", "smoothright", "slideleft"]
 
 class VideoBlueprint(BaseModel):
     topic_slug: str
@@ -75,13 +83,18 @@ Create 1 original, YPP-safe YouTube Short script for the channel '{cfg['name']}'
 Topic focus: {cfg['niche_prompt']}
 Avoid these already-used topics: {past_slugs}
 
+CRITICAL HOOK & VOICE RULES:
+1. FIRST SENTENCE (0-3s): Must be under 12 words and create an instant curiosity gap, bold claim, or shocking number.
+2. BANNED OPENERS: Never start with "Did you know", "Have you ever wondered", "Today we're looking at", "Welcome", "Imagine", or "In this video".
+3. SPOKEN ENGLISH ONLY: Write like a real person talking to a friend—use contractions ("don't", "it's", "that's"), short punchy sentences (6-14 words), and natural transitions ("Wait—here's the crazy part."). Never use essay words like "Furthermore", "Moreover", "Remarkably", or "In conclusion".
+
 Return ONLY valid JSON matching this exact schema:
 {{
   "topic_slug": "short-kebab-case-slug",
   "title": "Compelling title under 70 chars #Shorts",
   "description": "2-sentence documentary summary with 3 relevant hashtags",
   "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"],
-  "narration_script": "105 to 125 words of clean spoken narration. No stage directions, no emojis.",
+  "narration_script": "105 to 125 words of natural spoken narration. No stage directions, no emojis.",
   "scene_queries": ["9 short 2-3 word visual search terms for stock video clips matching the story"]
 }}
 """
@@ -111,6 +124,31 @@ Return ONLY valid JSON matching this exact schema:
         temperature=0.8,
     )
     return VideoBlueprint.model_validate_json(chat.choices[0].message.content)
+
+async def generate_voiceover(cfg: dict, text: str, work_dir: str) -> str:
+    final_voice = os.path.join(work_dir, "voice.mp3")
+
+    if cfg["tts_engine"] == "kokoro":
+        from kokoro import KPipeline
+        raw_voice = os.path.join(work_dir, "voice_raw.wav")
+        pipeline = KPipeline(lang_code="a")
+        chunks = [
+            np.asarray(audio, dtype=np.float32)
+            for _, _, audio in pipeline(text, voice=cfg["voice"], speed=cfg.get("speed", 1.12))
+        ]
+        sf.write(raw_voice, np.concatenate(chunks), 24000)
+    else:
+        raw_voice = os.path.join(work_dir, "voice_raw.mp3")
+        await edge_tts.Communicate(text, cfg["voice"], rate=cfg.get("rate", "+10%")).save(raw_voice)
+
+    # Strip leading dead air, tighten sentence gaps, and normalize volume
+    subprocess.run([
+        "ffmpeg", "-y", "-i", raw_voice,
+        "-af", "silenceremove=start_periods=1:start_threshold=-40dB:stop_periods=-1:stop_duration=0.14:stop_threshold=-40dB,loudnorm",
+        "-ar", "48000", "-b:a", "192k", final_voice
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    return final_voice
 
 def fetch_pixabay_clips(queries: list[str], work_dir: str) -> list[str]:
     api_key = os.environ["PIXABAY_API_KEY"]
@@ -145,16 +183,15 @@ async def render_video(channel_key: str, bp: VideoBlueprint) -> str:
     cfg = CHANNELS[channel_key]
     work_dir = os.path.join("output", bp.topic_slug)
     os.makedirs(work_dir, exist_ok=True)
-    voice_path = os.path.join(work_dir, "voice.mp3")
 
-    await edge_tts.Communicate(bp.narration_script, cfg["voice"], rate="+4%").save(voice_path)
+    voice_path = await generate_voiceover(cfg, bp.narration_script, work_dir)
 
     dur_res = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", voice_path],
         capture_output=True, text=True, check=True,
     )
-    total_dur = float(dur_res.stdout.strip()) + 0.4
+    total_dur = float(dur_res.stdout.strip()) + 0.3
 
     whisper = WhisperModel("tiny", device="cpu", compute_type="int8")
     segments, _ = whisper.transcribe(voice_path, word_timestamps=True)
@@ -183,29 +220,59 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         f.writelines(lines)
 
     raw_clips = fetch_pixabay_clips(bp.scene_queries, work_dir)
-    clip_dur = total_dur / len(raw_clips)
+    n_clips = len(raw_clips)
+    fade_dur = 0.3
+
+    # Fast 1.8s cuts for the first 3 clips (0-5s hook), then steady pacing for the rest
+    if n_clips > 3 and total_dur > 10.0:
+        hook_durs = [1.8, 1.8, 1.8]
+        rem_dur = (total_dur - sum(hook_durs)) / (n_clips - 3)
+        vis_durs = hook_durs + [rem_dur] * (n_clips - 3)
+    else:
+        vis_durs = [total_dur / n_clips] * n_clips
+
     norm_files = []
     for idx, raw in enumerate(raw_clips):
         norm = f"norm_{idx:02d}.mp4"
+        clip_len = vis_durs[idx] + (fade_dur if idx < n_clips - 1 else 0.0)
         subprocess.run([
             "ffmpeg", "-y", "-stream_loop", "-1", "-i", os.path.basename(raw),
-            "-t", f"{clip_dur:.3f}",
-            "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30",
+            "-t", f"{clip_len:.3f}",
+            "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p",
+            "-r", "30", "-video_track_timescale", "30000",
             "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", norm
         ], cwd=work_dir, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         norm_files.append(norm)
 
-    with open(os.path.join(work_dir, "concat.txt"), "w", encoding="utf-8") as f:
-        for n in norm_files:
-            f.write(f"file '{n}'\n")
-
     final_name = f"{bp.topic_slug}.mp4"
-    subprocess.run([
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "concat.txt",
-        "-i", "voice.mp3", "-vf", "ass=captions.ass",
+    cmd = ["ffmpeg", "-y"]
+    for n in norm_files:
+        cmd.extend(["-i", n])
+    cmd.extend(["-i", "voice.mp3"])
+
+    filter_parts = [f"[{i}:v]settb=AVTB,fps=30,format=yuv420p[s{i}]" for i in range(n_clips)]
+    if n_clips == 1:
+        filter_parts.append("[s0]ass=captions.ass[vout]")
+    else:
+        prev = "s0"
+        offset = 0.0
+        for i in range(1, n_clips):
+            offset += vis_durs[i - 1]
+            tr = XFADE_TRANSITIONS[(i - 1) % len(XFADE_TRANSITIONS)]
+            out_lbl = f"xf{i}"
+            filter_parts.append(
+                f"[{prev}][s{i}]xfade=transition={tr}:duration={fade_dur}:offset={offset:.3f}[{out_lbl}]"
+            )
+            prev = out_lbl
+        filter_parts.append(f"[{prev}]ass=captions.ass[vout]")
+
+    cmd.extend([
+        "-filter_complex", ";".join(filter_parts),
+        "-map", "[vout]", "-map", f"{n_clips}:a",
         "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-ar", "48000", "-b:a", "192k", "-shortest", final_name
-    ], cwd=work_dir, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ])
+    subprocess.run(cmd, cwd=work_dir, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     return os.path.join(work_dir, final_name)
 
