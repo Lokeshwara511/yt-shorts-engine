@@ -26,17 +26,18 @@ CHANNELS = {
         "token_path": "tokens/token_bharat.json",
         "tts_engine": "edge",
         "voice": "en-US-GuyNeural",
-        "rate": "+10%",
-        "highlight_color": "&H0000D7FF",  # Gold (BGR)
+        "rate": "+5%",
+        "highlight_color": "&H0000D7FF",
         "bgm_mood": "ancient",
         "visual_style": (
             "cinematic documentary photography, authentic ancient Indian architecture and heritage, "
             "golden hour warm lighting, ultra detailed stone carvings, dramatic depth, 8k, no text, no watermark"
         ),
         "niche_prompt": (
-            "Indian history, ancient architecture, temple engineering, or lost Indian scientific "
-            "knowledge. Tell a gripping 4-act micro-story (Pattern-Interrupt Hook -> Context -> "
-            "Mind-Blowing Twist -> Loopable Takeaway) in strictly 65-85 words."
+            "Indian history, ancient architecture, temple engineering, water systems, metallurgy, or classical "
+            "Indian science. Teach ONE specific, verifiable marvel in depth: name the exact place, region, "
+            "century/dynasty, exact dimensions or numbers, and explain HOW the engineering physically works "
+            "and WHY it survived."
         ),
     },
     "engineered": {
@@ -44,17 +45,17 @@ CHANNELS = {
         "token_path": "tokens/token_engineered.json",
         "tts_engine": "kokoro",
         "voice": "am_michael",
-        "speed": 1.12,
-        "highlight_color": "&H00FFFF00",  # Electric Cyan (BGR)
+        "speed": 1.05,
+        "highlight_color": "&H00FFFF00",
         "bgm_mood": "tech",
         "visual_style": (
             "cinematic high-contrast engineering photography and technical macro visualization, "
             "dramatic studio lighting, crisp metallic textures, documentary realism, 8k, no text, no watermark"
         ),
         "niche_prompt": (
-            "Everyday science, engineering, ISRO space tech, railways, or software/hardware "
-            "mechanics under the hood. Tell a sharp 4-act micro-story (Pattern-Interrupt Hook -> "
-            "Mechanism -> Surprising Detail -> Loopable Takeaway) in strictly 65-85 words."
+            "Real-world engineering, ISRO spaceflight, railways, aviation, materials science, or hardware/software "
+            "systems under the hood. Teach ONE specific engineering breakthrough in depth: name the exact system, "
+            "the failure or problem it had to solve, exact numbers/specs, and step-by-step HOW the mechanism works."
         ),
     },
 }
@@ -205,28 +206,34 @@ def call_free_json_llm(prompt: str, schema_cls, temperature: float = 0.75):
 def worker_script_director(channel_key: str, past_slugs: list[str]) -> ScriptBlueprint:
     cfg = CHANNELS[channel_key]
     prompt = f"""
-You are Worker 1 (Viral Shorts Script Director) for '{cfg['name']}'.
+You are Worker 1 (Mini-Documentary Shorts Scriptwriter) for '{cfg['name']}'.
 Topic focus: {cfg['niche_prompt']}
 Avoid these already-used topics: {past_slugs}
 
-STRICT RETENTION RULES:
-1. LENGTH: Strictly 65 to 85 words (~25-35 seconds). Short, dense, zero filler so viewers hit 100% completion.
-2. HOOK (0-2.5s): First sentence MUST be under 10 words with an instant curiosity gap, shock, or bold claim.
-3. BANNED OPENERS: Never start with "Did you know", "Have you ever", "Today we're", "Welcome", "Imagine", or "In this video".
-4. SPOKEN ENGLISH: Contractions ("don't", "it's", "that's"), punchy 5-12 word sentences, conversational flow. No essay words ("Furthermore", "Moreover", "Remarkably").
-5. SCENES: Output exactly 6 sequential visual scenes matching the story beats:
-   - narration_cue: 6-12 words describing what MUST appear on screen.
-   - image_prompt: Rich 15-25 word FLUX image generation prompt with a centered hero subject (safe for vertical 9:16 crop), specific lighting/camera angle, zero text/letters/watermarks.
+STRICT SUBSTANCE & RETENTION RULES:
+1. LENGTH: Strictly 120 to 145 words (~45-52 seconds spoken). Never write a shallow 20-second teaser.
+2. STRUCTURE (4 dense beats):
+   - Beat 1 — Hook (under 12 words): A sharp, concrete fact or engineering paradox that makes viewers stop scrolling.
+   - Beat 2 — Exact Context (25-35 words): Name the exact place/system, city/country, era or year, and the real problem builders or engineers faced.
+   - Beat 3 — The Real Mechanism (55-70 words): Explain STEP BY STEP *how* it physically works using at least TWO concrete numbers, materials, or measurements. Teach something genuinely insightful the viewer can repeat to a friend.
+   - Beat 4 — Proof & Takeaway (20-30 words): Real-world proof it worked (e.g., earthquakes survived, mission cost, modern adoption) with a clean closing line.
+3. ZERO FLUFF / BANNED CLICHES:
+   - Never start with "Did you know", "Have you ever", "Today we're", "Welcome", "Imagine", or "In this video".
+   - NEVER use empty mystery filler like "baffles scientists to this day", "nobody knows how", "pure magic", or "impossible mystery". Always explain the real science or craftsmanship.
+4. SPOKEN CLARITY: Natural conversational English with contractions and crisp 8-16 word sentences. No stage directions, no emojis.
+5. SCENES: Output exactly 8 sequential visual scenes tightly synchronized to the narration beats:
+   - narration_cue: 6-14 words describing the exact concrete visual required.
+   - image_prompt: Rich 18-28 word FLUX visual prompt with a centered hero subject (safe for vertical 9:16 crop), historically/technically accurate details, dramatic documentary lighting, zero text, zero letters, zero signs.
    - stock_query: 2-3 simple words for stock fallback.
    - wiki_query: Exact real-world landmark/subject for Wikimedia fallback.
 
 Return ONLY valid JSON matching this schema:
 {{
   "topic_slug": "short-kebab-case-slug",
-  "narration_script": "65 to 85 words of natural spoken narration. No stage directions, no emojis.",
+  "narration_script": "120 to 145 words of deeply informative spoken narration.",
   "scenes": [
     {{
-      "narration_cue": "what should appear on screen",
+      "narration_cue": "exact visual matching this beat",
       "image_prompt": "detailed visual prompt centered for vertical frame, no text",
       "stock_query": "2-3 word video search",
       "wiki_query": "exact landmark or subject"
@@ -234,8 +241,20 @@ Return ONLY valid JSON matching this schema:
   ]
 }}
 """
-    print("[Worker 1] Generating 65-85 word high-retention script & FLUX scene prompts...")
-    return call_free_json_llm(prompt, ScriptBlueprint, temperature=0.8)
+    print("[Worker 1] Generating 120-145 word high-substance documentary script & 8 FLUX scenes...")
+    bp = call_free_json_llm(prompt, ScriptBlueprint, temperature=0.75)
+    wc = len(bp.narration_script.split())
+    if wc < 105 or len(bp.scenes) < 8:
+        print(f"[Worker 1] Draft too short ({wc} words, {len(bp.scenes)} scenes) — expanding for deeper explanation...")
+        expand_prompt = (
+            f"{prompt}\n\n"
+            f"Your previous draft on '{bp.topic_slug}' was only {wc} words and felt too brief. "
+            f"Rewrite it to strictly 125-145 words with deeper step-by-step technical/historical explanation, "
+            f"at least 2 exact numbers/measurements, and exactly 8 detailed scenes."
+        )
+        bp = call_free_json_llm(expand_prompt, ScriptBlueprint, temperature=0.7)
+    print(f"[Worker 1] Final script ready: {len(bp.narration_script.split())} words, {len(bp.scenes)} scenes ({bp.topic_slug}).")
+    return bp
 
 
 # ---------- Audio: Voiceover + Groq Whisper Captions + Subtle BGM ----------
@@ -256,7 +275,7 @@ async def generate_voiceover(cfg: dict, text: str, work_dir: str) -> str:
 
     subprocess.run([
         "ffmpeg", "-y", "-i", raw_voice,
-        "-af", "silenceremove=start_periods=1:start_threshold=-40dB:stop_periods=-1:stop_duration=0.12:stop_threshold=-40dB,loudnorm",
+        "-af", "silenceremove=start_periods=1:start_threshold=-40dB:stop_periods=-1:stop_duration=0.22:stop_threshold=-40dB,loudnorm",
         "-ar", "48000", "-b:a", "192k", final_voice
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return final_voice
@@ -616,7 +635,7 @@ def inspect_batch_groq(batch: list[tuple[int, str, bytes]], script: str, channel
             model=GROQ_VISION_MODEL,
             messages=[{"role": "user", "content": content}],
             response_format={"type": "json_object"},
-            max_tokens=200,
+            max_tokens=160,
             temperature=0.1,
         )
         return BatchQAReport.model_validate_json(strip_json_fences(resp.choices[0].message.content))
@@ -661,7 +680,7 @@ def inspect_batch_gemini(batch: list[tuple[int, str, bytes]], script: str, chann
 
 def worker_final_qa(video_path: str, total_dur: float, bp: ScriptBlueprint, channel_name: str) -> BatchQAReport:
     print(f"[Worker 3] Running frame-by-frame Vision QA via Groq {GROQ_VISION_MODEL}...")
-    scenes = bp.scenes[:6]
+    scenes = bp.scenes[:8]
     n_scenes = len(scenes)
     frames_data = []
 
@@ -746,12 +765,12 @@ async def render_and_verify_video(channel_key: str, bp: ScriptBlueprint) -> str:
 
     bgm_path = get_or_synthesize_bgm(channel_key, total_dur, work_dir)
 
-    scenes = bp.scenes[:6]
+    scenes = bp.scenes[:8]
     n_clips = len(scenes)
     fade_dur = 0.3
 
     if n_clips > 3 and total_dur > 9.0:
-        hook_durs = [1.6, 1.6, 1.6]
+        hook_durs = [2.2, 2.2, 2.2]
         rem_dur = (total_dur - sum(hook_durs)) / (n_clips - 3)
         vis_durs = hook_durs + [rem_dur] * (n_clips - 3)
     else:
