@@ -47,16 +47,40 @@ CHANNELS = {
     },
 }
 
+TARGET_LANGUAGES = {
+    "hi": "Hindi",
+    "ta": "Tamil",
+    "te": "Telugu",
+    "ml": "Malayalam",
+    "kn": "Kannada",
+    "bn": "Bengali",
+    "mr": "Marathi",
+    "gu": "Gujarati",
+    "pa": "Punjabi",
+    "es": "Spanish",
+    "pt": "Portuguese",
+    "fr": "French",
+    "de": "German",
+    "it": "Italian",
+    "ru": "Russian",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "ar": "Arabic",
+    "id": "Indonesian",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "uk": "Ukrainian",
+    "he": "Hebrew",
+    "tr": "Turkish",
+    "vi": "Vietnamese",
+}
+
 XFADE_TRANSITIONS = ["smoothleft", "fade", "smoothup", "dissolve", "smoothright", "slideleft"]
 
-class LocalizedMeta(BaseModel):
+class LocalizedEntry(BaseModel):
+    lang: str
     title: str
     description: str
-
-class Localizations(BaseModel):
-    ta: LocalizedMeta
-    hi: LocalizedMeta
-    te: LocalizedMeta
 
 class VideoBlueprint(BaseModel):
     topic_slug: str
@@ -65,7 +89,7 @@ class VideoBlueprint(BaseModel):
     tags: list[str]
     narration_script: str
     scene_queries: list[str]
-    localizations: Localizations
+    localizations: list[LocalizedEntry]
 
 def init_db():
     conn = sqlite3.connect("history.db")
@@ -88,6 +112,7 @@ def get_past_slugs(conn, channel_key: str) -> list[str]:
 
 def generate_blueprint(channel_key: str, past_slugs: list[str]) -> VideoBlueprint:
     cfg = CHANNELS[channel_key]
+    lang_list = ", ".join(f"{code} ({name})" for code, name in TARGET_LANGUAGES.items())
     prompt = f"""
 Create 1 original, YPP-safe YouTube Short script for the channel '{cfg['name']}'.
 Topic focus: {cfg['niche_prompt']}
@@ -97,7 +122,8 @@ CRITICAL HOOK & VOICE RULES:
 1. FIRST SENTENCE (0-3s): Must be under 12 words and create an instant curiosity gap, bold claim, or shocking number.
 2. BANNED OPENERS: Never start with "Did you know", "Have you ever wondered", "Today we're looking at", "Welcome", "Imagine", or "In this video".
 3. SPOKEN ENGLISH ONLY: Write like a real person talking to a friend—use contractions ("don't", "it's", "that's"), short punchy sentences (6-14 words), and natural transitions ("Wait—here's the crazy part."). Never use essay words like "Furthermore", "Moreover", "Remarkably", or "In conclusion".
-4. LOCALIZATIONS: Provide natural, catchy translations of the title (under 70 chars, ending with #Shorts) and description in Tamil ("ta"), Hindi ("hi"), and Telugu ("te").
+4. LOCALIZATIONS: Include an entry in "localizations" for ALL 25 of these language codes: {lang_list}.
+   For each language, write a natural, catchy title (under 75 chars, ending with #Shorts) and a crisp 1-2 sentence description with 3 hashtags. Never use '<' or '>' characters.
 
 Return ONLY valid JSON matching this exact schema:
 {{
@@ -107,11 +133,9 @@ Return ONLY valid JSON matching this exact schema:
   "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"],
   "narration_script": "105 to 125 words of natural spoken narration. No stage directions, no emojis.",
   "scene_queries": ["9 short 2-3 word visual search terms for stock video clips matching the story"],
-  "localizations": {{
-    "ta": {{"title": "Tamil title #Shorts", "description": "Tamil 2-sentence summary with hashtags"}},
-    "hi": {{"title": "Hindi title #Shorts", "description": "Hindi 2-sentence summary with hashtags"}},
-    "te": {{"title": "Telugu title #Shorts", "description": "Telugu 2-sentence summary with hashtags"}}
-  }}
+  "localizations": [
+    {{"lang": "hi", "title": "Hindi title #Shorts", "description": "Hindi 1-2 sentence summary with hashtags"}}
+  ]
 }}
 """
     gemini_key = os.getenv("GEMINI_API_KEY")
@@ -292,6 +316,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     return os.path.join(work_dir, final_name)
 
+def clean_yt_text(text: str, max_len: int) -> str:
+    return text.replace("<", "").replace(">", "").strip()[:max_len]
+
 def upload_to_youtube(channel_key: str, video_path: str, bp: VideoBlueprint):
     token_path = CHANNELS[channel_key]["token_path"]
     creds = Credentials.from_authorized_user_file(
@@ -300,17 +327,18 @@ def upload_to_youtube(channel_key: str, video_path: str, bp: VideoBlueprint):
     youtube = build("youtube", "v3", credentials=creds)
 
     localizations = {}
-    for lang, meta in [("ta", bp.localizations.ta), ("hi", bp.localizations.hi), ("te", bp.localizations.te)]:
-        if meta.title.strip() and meta.description.strip():
-            localizations[lang] = {
-                "title": meta.title.strip()[:100],
-                "description": meta.description.strip()[:5000],
-            }
+    for entry in bp.localizations:
+        code = entry.lang.strip().lower()
+        if code in TARGET_LANGUAGES:
+            t = clean_yt_text(entry.title, 100)
+            d = clean_yt_text(entry.description, 5000)
+            if t and d:
+                localizations[code] = {"title": t, "description": d}
 
     body = {
         "snippet": {
-            "title": bp.title[:100],
-            "description": bp.description,
+            "title": clean_yt_text(bp.title, 100),
+            "description": clean_yt_text(bp.description, 5000),
             "tags": bp.tags,
             "categoryId": "27",
             "defaultLanguage": "en",
@@ -325,7 +353,7 @@ def upload_to_youtube(channel_key: str, video_path: str, bp: VideoBlueprint):
     media = MediaFileUpload(video_path, mimetype="video/mp4", resumable=True)
     req = youtube.videos().insert(part="snippet,status,localizations", body=body, media_body=media)
     resp = req.execute()
-    print(f"Uploaded to {CHANNELS[channel_key]['name']} -> https://youtube.com/shorts/{resp['id']}")
+    print(f"Uploaded to {CHANNELS[channel_key]['name']} ({len(localizations)} languages) -> https://youtube.com/shorts/{resp['id']}")
 
 if __name__ == "__main__":
     conn = init_db()
