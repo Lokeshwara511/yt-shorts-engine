@@ -49,6 +49,15 @@ CHANNELS = {
 
 XFADE_TRANSITIONS = ["smoothleft", "fade", "smoothup", "dissolve", "smoothright", "slideleft"]
 
+class LocalizedMeta(BaseModel):
+    title: str
+    description: str
+
+class Localizations(BaseModel):
+    ta: LocalizedMeta
+    hi: LocalizedMeta
+    te: LocalizedMeta
+
 class VideoBlueprint(BaseModel):
     topic_slug: str
     title: str
@@ -56,6 +65,7 @@ class VideoBlueprint(BaseModel):
     tags: list[str]
     narration_script: str
     scene_queries: list[str]
+    localizations: Localizations
 
 def init_db():
     conn = sqlite3.connect("history.db")
@@ -87,6 +97,7 @@ CRITICAL HOOK & VOICE RULES:
 1. FIRST SENTENCE (0-3s): Must be under 12 words and create an instant curiosity gap, bold claim, or shocking number.
 2. BANNED OPENERS: Never start with "Did you know", "Have you ever wondered", "Today we're looking at", "Welcome", "Imagine", or "In this video".
 3. SPOKEN ENGLISH ONLY: Write like a real person talking to a friend—use contractions ("don't", "it's", "that's"), short punchy sentences (6-14 words), and natural transitions ("Wait—here's the crazy part."). Never use essay words like "Furthermore", "Moreover", "Remarkably", or "In conclusion".
+4. LOCALIZATIONS: Provide natural, catchy translations of the title (under 70 chars, ending with #Shorts) and description in Tamil ("ta"), Hindi ("hi"), and Telugu ("te").
 
 Return ONLY valid JSON matching this exact schema:
 {{
@@ -95,7 +106,12 @@ Return ONLY valid JSON matching this exact schema:
   "description": "2-sentence documentary summary with 3 relevant hashtags",
   "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"],
   "narration_script": "105 to 125 words of natural spoken narration. No stage directions, no emojis.",
-  "scene_queries": ["9 short 2-3 word visual search terms for stock video clips matching the story"]
+  "scene_queries": ["9 short 2-3 word visual search terms for stock video clips matching the story"],
+  "localizations": {{
+    "ta": {{"title": "Tamil title #Shorts", "description": "Tamil 2-sentence summary with hashtags"}},
+    "hi": {{"title": "Hindi title #Shorts", "description": "Hindi 2-sentence summary with hashtags"}},
+    "te": {{"title": "Telugu title #Shorts", "description": "Telugu 2-sentence summary with hashtags"}}
+  }}
 }}
 """
     gemini_key = os.getenv("GEMINI_API_KEY")
@@ -282,20 +298,32 @@ def upload_to_youtube(channel_key: str, video_path: str, bp: VideoBlueprint):
         token_path, ["https://www.googleapis.com/auth/youtube.upload"]
     )
     youtube = build("youtube", "v3", credentials=creds)
+
+    localizations = {}
+    for lang, meta in [("ta", bp.localizations.ta), ("hi", bp.localizations.hi), ("te", bp.localizations.te)]:
+        if meta.title.strip() and meta.description.strip():
+            localizations[lang] = {
+                "title": meta.title.strip()[:100],
+                "description": meta.description.strip()[:5000],
+            }
+
     body = {
         "snippet": {
             "title": bp.title[:100],
             "description": bp.description,
             "tags": bp.tags,
             "categoryId": "27",
+            "defaultLanguage": "en",
+            "defaultAudioLanguage": "en",
         },
         "status": {
             "privacyStatus": "public",
             "selfDeclaredMadeForKids": False,
         },
+        "localizations": localizations,
     }
     media = MediaFileUpload(video_path, mimetype="video/mp4", resumable=True)
-    req = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+    req = youtube.videos().insert(part="snippet,status,localizations", body=body, media_body=media)
     resp = req.execute()
     print(f"Uploaded to {CHANNELS[channel_key]['name']} -> https://youtube.com/shorts/{resp['id']}")
 
