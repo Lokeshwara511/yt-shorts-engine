@@ -3,10 +3,10 @@ name: Automated YPP-Safe YouTube Shorts
 on:
   workflow_dispatch:
   schedule:
-    - cron: '30 0 * * *'   # 06:00 IST
-    - cron: '30 6 * * *'   # 12:00 IST
-    - cron: '30 11 * * *'  # 17:00 IST
-    - cron: '30 15 * * *'  # 21:00 IST
+    - cron: '17 0 * * *'   # 05:47 IST
+    - cron: '17 6 * * *'   # 11:47 IST
+    - cron: '17 11 * * *'  # 16:47 IST
+    - cron: '17 15 * * *'  # 20:47 IST
 
 permissions:
   contents: write
