@@ -58,11 +58,7 @@ jobs:
           git add history.db
           git diff --staged --quiet || git commit -m "Log uploaded Short"
           for i in 1 2 3; do
-            for i in 1 2 3; do
-              git pull --rebase --autostash origin main && git push && break
-              echo "Push attempt $i raced with remote; retrying..."
-              sleep 2
-            done
+            git pull --rebase --autostash origin main && git push && break
             echo "Push attempt $i raced with remote; retrying..."
             sleep 2
           done
