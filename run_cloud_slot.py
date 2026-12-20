@@ -13,14 +13,22 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 from engine.audio_engine import build_audio_package
-from engine.config import CHANNELS
+from engine.config import CHANNELS, pick_bgm_track
 from engine.metadata_engine import VideoMetadataPackage, build_channel_metadata
 from engine.script_engine import generate_viral_script
 from engine.vision_qa import score_real_media_candidates, verify_rendered_video_qa
 from engine.visual_compositor import compose_3layer_video
 
 DB_PATH = Path("history.db")
+TOPICS_PATH = Path("topics.json")
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
+
+_ADDITIVE_UPLOAD_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("hook_style", "TEXT"),
+    ("bgm_track", "TEXT"),
+    ("source_note", "TEXT"),
+    ("title", "TEXT"),
+)
 
 
 def init_db(conn: sqlite3.Connection) -> None:
@@ -35,7 +43,40 @@ def init_db(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    existing_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(uploads)").fetchall()
+    }
+    for col_name, col_type in _ADDITIVE_UPLOAD_COLUMNS:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE uploads ADD COLUMN {col_name} {col_type}")
     conn.commit()
+
+
+def load_topics(topics_path: Path = TOPICS_PATH) -> dict[str, list[dict]]:
+    if not topics_path.exists():
+        return {}
+    data = json.loads(topics_path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
+def pick_next_topic(
+    channel_key: str,
+    past_slugs: list[str],
+    topics_path: Path = TOPICS_PATH,
+) -> dict | None:
+    """Return the first unused {slug, title, angle} entry for `channel_key`, or None."""
+    topics_by_channel = load_topics(topics_path)
+    queue = topics_by_channel.get(channel_key, [])
+    past_set = {s.lower().strip() for s in past_slugs}
+    for entry in queue:
+        if not isinstance(entry, dict):
+            continue
+        slug = str(entry.get("slug", "")).strip()
+        if not slug:
+            continue
+        if slug.lower() not in past_set:
+            return entry
+    return None
 
 
 def pick_channel(conn: sqlite3.Connection) -> str:
@@ -54,6 +95,33 @@ def pick_channel(conn: sqlite3.Connection) -> str:
 def get_past_slugs(conn: sqlite3.Connection, channel_key: str) -> list[str]:
     rows = conn.execute("SELECT slug FROM uploads WHERE channel = ?", (channel_key,)).fetchall()
     return [str(r[0]) for r in rows]
+
+
+def record_upload(
+    conn: sqlite3.Connection,
+    channel_key: str,
+    slug: str,
+    hook_style: str | None = None,
+    bgm_track: str | None = None,
+    source_note: str | None = None,
+    title: str | None = None,
+) -> None:
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO uploads (channel, slug, created_at, hook_style, bgm_track, source_note, title)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            channel_key,
+            slug,
+            datetime.now(timezone.utc).isoformat(),
+            hook_style,
+            bgm_track,
+            source_note,
+            title,
+        ),
+    )
+    conn.commit()
 
 
 def upload_to_youtube(channel_key: str, mp4_path: str, meta: VideoMetadataPackage) -> str:
@@ -120,9 +188,40 @@ def upload_to_youtube(channel_key: str, mp4_path: str, meta: VideoMetadataPackag
     return url
 
 
-async def run_pipeline_once(channel_key: str, work_dir: Path, dry_run: bool = False) -> str:
-    past_slugs = get_past_slugs_from_env_or_db(work_dir, channel_key)
-    script = generate_viral_script(channel_key, past_slugs=past_slugs)
+async def run_pipeline_once(
+    channel_key: str,
+    work_dir: Path,
+    dry_run: bool = False,
+    run_record: dict | None = None,
+    db_path: Path = DB_PATH,
+    topics_path: Path = TOPICS_PATH,
+) -> str:
+    past_slugs = get_past_slugs_from_env_or_db(work_dir, channel_key, db_path=db_path)
+    queued_topic = pick_next_topic(channel_key, past_slugs, topics_path=topics_path)
+    if queued_topic:
+        print(f"[Topic Queue] Picked queued topic '{queued_topic['slug']}' for '{channel_key}'.")
+    else:
+        print(f"[Topic Queue] No unused queued topics left for '{channel_key}'; falling back to LLM topic selection.")
+
+    bgm_track = pick_bgm_track(channel_key, db_path=db_path)
+    script = generate_viral_script(
+        channel_key,
+        past_slugs=past_slugs,
+        topic_override=queued_topic,
+        db_path=db_path,
+    )
+    if run_record is not None:
+        run_record.update(
+            {
+                "slug": script.topic_slug,
+                "hook_style": script.hook_style,
+                "bgm_track": bgm_track,
+                "source_note": script.source_note,
+                "title": script.topic_title,
+                "queued_topic_used": bool(queued_topic),
+            }
+        )
+
     audio_pkg = await build_audio_package(script, channel_key, work_dir / "audio")
 
     out_mp4 = str(work_dir / "final_short.mp4")
@@ -135,7 +234,13 @@ async def run_pipeline_once(channel_key: str, work_dir: Path, dry_run: bool = Fa
         candidate_scorer=score_real_media_candidates,
     )
 
-    qa = verify_rendered_video_qa(render_res.video_path, channel_key, work_dir / "qa")
+    qa = verify_rendered_video_qa(
+        render_res.video_path,
+        channel_key,
+        work_dir / "qa",
+        script=script,
+        render_result=render_res,
+    )
     if not qa.passed and render_res.flux_scenes_used > 0:
         print(f"[Vision QA] Flagged frames ({qa.reason}) — regenerating with capped FLUX fallback...")
         script_no_flux = script.model_copy(deep=True)
@@ -152,11 +257,17 @@ async def run_pipeline_once(channel_key: str, work_dir: Path, dry_run: bool = Fa
         )
 
     meta = build_channel_metadata(script, channel_key)
+    if run_record is not None:
+        run_record["title"] = meta.title
     if dry_run:
         (work_dir / "dry_run_summary.json").write_text(
             json.dumps(
                 {
                     "channel": channel_key,
+                    "queued_topic_used": bool(queued_topic),
+                    "bgm_track": bgm_track,
+                    "hook_style": script.hook_style,
+                    "source_note": script.source_note,
                     "script": script.model_dump(),
                     "render": render_res.model_dump(),
                     "metadata": meta.model_dump(),
@@ -170,10 +281,14 @@ async def run_pipeline_once(channel_key: str, work_dir: Path, dry_run: bool = Fa
     return upload_to_youtube(channel_key, render_res.video_path, meta)
 
 
-def get_past_slugs_from_env_or_db(work_dir: Path, channel_key: str) -> list[str]:
-    if not DB_PATH.exists():
+def get_past_slugs_from_env_or_db(
+    work_dir: Path,
+    channel_key: str,
+    db_path: Path = DB_PATH,
+) -> list[str]:
+    if not db_path.exists():
         return []
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = sqlite3.connect(str(db_path))
     try:
         init_db(conn)
         return get_past_slugs(conn, channel_key)
@@ -187,19 +302,23 @@ def main() -> None:
     try:
         init_db(conn)
         ch = pick_channel(conn)
-        slugs = get_past_slugs(conn, ch)
+        run_record: dict = {}
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
-            # Reuse slugs already loaded
-            _ = slugs
-            result = asyncio.run(run_pipeline_once(ch, work, dry_run=dry_run))
+            result = asyncio.run(
+                run_pipeline_once(ch, work, dry_run=dry_run, run_record=run_record)
+            )
             if not dry_run:
-                # Record upload slug from latest history or run
-                conn.execute(
-                    "INSERT OR IGNORE INTO uploads (channel, slug, created_at) VALUES (?, ?, ?)",
-                    (ch, f"{ch}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}", datetime.now(timezone.utc).isoformat()),
+                slug = run_record.get("slug") or f"{ch}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+                record_upload(
+                    conn,
+                    channel_key=ch,
+                    slug=slug,
+                    hook_style=run_record.get("hook_style"),
+                    bgm_track=run_record.get("bgm_track"),
+                    source_note=run_record.get("source_note"),
+                    title=run_record.get("title"),
                 )
-                conn.commit()
             print(f"[Done] Result: {result}")
     finally:
         conn.close()
@@ -207,3 +326,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

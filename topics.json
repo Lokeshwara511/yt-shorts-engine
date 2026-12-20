@@ -1,0 +1,206 @@
+{
+  "bharat": [
+    {
+      "slug": "delhi-iron-pillar-rust",
+      "title": "Why Delhi's 1,600-Year-Old Iron Pillar Resists Monsoon Rust",
+      "angle": "Unrefined smelting trapped ~1% phosphorus in wrought iron, forming a 50-micron crystalline misawite oxide skin that blocks oxygen and rainwater."
+    },
+    {
+      "slug": "lepakshi-hanging-pillar-engineering",
+      "title": "How Lepakshi's Hanging Pillar Redistributes Roof Loads",
+      "angle": "A slight corner settlement shifted compression load paths across interlocking stone beams and neighboring columns, leaving one carved granite pier barely skimming the floor."
+    },
+    {
+      "slug": "rani-ki-vav-stepwell-engineering",
+      "title": "Rani ki Vav's Seven-Story Stepwell Filtration System",
+      "angle": "Stepped silt traps, porous sandstone baffles, and tiered subterranean aquifers slow monsoon runoff and filter sediment before it reaches the deep well shaft."
+    },
+    {
+      "slug": "kailasa-temple-excavation",
+      "title": "How Kailasa Temple Was Carved Top-Down From One Cliff",
+      "angle": "Excavating roughly 400,000 tons of basalt downward eliminated scaffolding and mortar joints, turning gravity and rock continuity into structural strength."
+    },
+    {
+      "slug": "konark-wheel-sundial",
+      "title": "How Konark's Carved Stone Wheels Track Solar Time",
+      "angle": "Sixteen-bead spokes and 90-minute major intervals turn a 3-meter wheel axle into an equatorial shadow dial reading time within minutes across changing sun angles."
+    },
+    {
+      "slug": "wootz-steel-crucible-metallurgy",
+      "title": "How Ancient Wootz Crucible Steel Formed Carbon Nanotubes",
+      "angle": "Sealed clay crucibles heated near 1,200°C with plant matter locked 1.5–1.8% carbon and trace vanadium into banded cementite layers that sharpen without shattering."
+    },
+    {
+      "slug": "brihadisvara-interlocking-granite",
+      "title": "How Brihadisvara's Granite Tower Stands Without Mortar",
+      "angle": "Precision-cut granite blocks lock with stepped mortise-and-tenon ribs, transferring an 80-ton capstone load straight down hollow corbeled walls through pure compression."
+    },
+    {
+      "slug": "kallanai-grand-anicut-dam",
+      "title": "Why the 2,000-Year-Old Kallanai Dam Survived Floods",
+      "angle": "Unhewn stone boulders sunk into loose riverbed sand act as a flexible serpentine weir that dissipates Kaveri flood energy instead of shearing like a rigid wall."
+    },
+    {
+      "slug": "gol-gumbaz-whispering-gallery",
+      "title": "How Gol Gumbaz's Dome Bounces a Whisper 38 Meters",
+      "angle": "A continuous 44-meter masonry dome and curved lower gallery create grazing-angle acoustic reflection that hugs the perimeter wall with minimal geometric loss."
+    },
+    {
+      "slug": "chand-baori-microclimate-cooling",
+      "title": "How Chand Baori Drops Desert Air by 5–6°C Without Power",
+      "angle": "Thirteen stepped tiers funnel warm air downward over shaded masonry and standing groundwater, trapping dense cool air inside a deep 30-meter thermal pit."
+    },
+    {
+      "slug": "hampi-musical-pillars-granite",
+      "title": "Why Hampi's Carved Granite Pillars Ring Like Metal Bells",
+      "angle": "High-silica resonant granite shafts cut to distinct thicknesses and lengths tune natural flexural bending frequencies like stone xylophone bars."
+    },
+    {
+      "slug": "jantar-mantar-samrat-yantra",
+      "title": "How Jaipur's Stone Sundial Measures Time to 2 Seconds",
+      "angle": "A 27-meter gnomon aligned to Earth's polar axis casts a shadow moving roughly 1 millimeter per second across marble quadrants calibrated for solar declination."
+    },
+    {
+      "slug": "modhera-sun-temple-solstice-axis",
+      "title": "How Modhera's Stepwell and Sanctum Lock Onto the Equinox Sun",
+      "angle": "Axial alignment across a 108-shrine reservoir channels low equinox dawn rays straight over water reflections into the inner sanctum."
+    },
+    {
+      "slug": "qutb-minar-lime-mortar-flex",
+      "title": "Why Qutb Minar's Tapered Masonry Survived Earthquakes",
+      "angle": "Fluted sandstone shafts taper sharply to lower the center of gravity while elastic lime-surkhi mortar absorbs lateral shear without brittle snapping."
+    },
+    {
+      "slug": "ajanta-rock-cut-acoustic-halls",
+      "title": "How Ajanta's Horseshoe Caves Focus Chanted Sound",
+      "angle": "Apse-curved basalt ceilings and evenly spaced octagonal columns diffuse high-frequency echo while reinforcing low-frequency vocal resonance toward the stupa."
+    },
+    {
+      "slug": "nalanda-brick-drainage-engineering",
+      "title": "How Nalanda Kept Massive Brick Dormitories Dry in Monsoons",
+      "angle": "Pitched baked-brick floors, recessed stone channels, and graded courtyard outlets shed heavy seasonal rainfall away from load-bearing clay foundations."
+    },
+    {
+      "slug": "sringeri-vidyashankara-solar-pillars",
+      "title": "How Sringeri's Twelve Pillars Track the Sun Each Month",
+      "angle": "Twelve zodiac-carved columns arranged in a curved hall catch dawn light sequentially across the annual declination cycle from solstice to solstice."
+    },
+    {
+      "slug": "chola-lost-wax-panchaloha-casting",
+      "title": "How Chola Foundries Cast Seamless Bronze Statues",
+      "angle": "Multi-layer river-silt clay molds around beeswax cores let molten five-metal alloy flow under gravity pressure into thin, defect-free sculptural details."
+    },
+    {
+      "slug": "kumbhalgarh-contour-fort-wall",
+      "title": "Why Kumbhalgarh's 36 km Wall Follows Mountain Ridge Geometry",
+      "angle": "Stepped masonry hugs natural granite contour lines so steep bedrock shoulders take lateral thrust and remove flat staging ground for siege battering rams."
+    },
+    {
+      "slug": "agrasen-ki-baoli-retaining-walls",
+      "title": "How Agrasen ki Baoli Resists Lateral Soil Pressure",
+      "angle": "Three-tier arched stone walls act as horizontal buttresses bracing 15-meter vertical shafts against wet clay expansion during monsoon saturation."
+    }
+  ],
+  "engineered": [
+    {
+      "slug": "how-railway-switches-work",
+      "title": "How Railway Switch Frogs and Guard Rails Prevent Derailments",
+      "angle": "Flanged wheels follow tapered switch blades across the frog gap only because opposite guard rails clamp lateral play down to millimeters."
+    },
+    {
+      "slug": "why-elevators-dont-fall",
+      "title": "How Elevator Counterweights and Centrifugal Brakes Stop Freefall",
+      "angle": "Over-speed governors trip mechanical wedge clamps onto steel guide rails purely through inertia and friction without needing electrical power."
+    },
+    {
+      "slug": "turbine-blade-film-cooling",
+      "title": "How Jet Turbine Blades Survive Above Their Melting Point",
+      "angle": "Microscopic laser-drilled holes bleed cooler compressor air across single-crystal superalloy blades, creating a thin insulating boundary layer in 1,700°C gas."
+    },
+    {
+      "slug": "rocket-bell-nozzle-expansion",
+      "title": "Why Rocket Bell Nozzles Fail When Expanded for the Wrong Altitude",
+      "angle": "Over-expanded exhaust at sea level causes atmospheric pressure to push inward, triggering violent flow separation and destructive side loads inside the bell."
+    },
+    {
+      "slug": "aircraft-wingtip-vortices-winglets",
+      "title": "How Tiny Winglets Cut Induced Drag From Wingtip Vortices",
+      "angle": "High-pressure air spills upward around bare wingtips into swirling vortices; vertical winglets redirect that swirl to recover forward thrust and cut fuel burn 3–5%."
+    },
+    {
+      "slug": "suspension-bridge-tuned-mass-damper",
+      "title": "How Tuned Mass Dampers Stop Bridges From Tearing Apart",
+      "angle": "Massive steel blocks hung on tuned springs oscillate out of phase with wind-driven resonance, absorbing kinetic energy before cyclic stress fractures the deck."
+    },
+    {
+      "slug": "differential-gear-cornering",
+      "title": "How a Car Differential Lets Wheels Spin at Different Speeds",
+      "angle": "Spider gears sit idle on straight roads but rotate internally around corners, splitting constant engine torque while allowing the outer wheel to travel farther."
+    },
+    {
+      "slug": "airliner-round-windows-stress",
+      "title": "Why Square Windows Destroyed Early Jet Airliners",
+      "angle": "Cabin pressurization cycles concentrate hoop stress sharply at 90-degree corners, accelerating fatigue cracks; rounded frames spread force evenly around the fuselage."
+    },
+    {
+      "slug": "bullet-train-kingfisher-nose",
+      "title": "How a Kingfisher Beak Eliminated Tunnel Sonic Booms",
+      "angle": "Shinkansen trains compress air ahead like pistons in narrow tunnels; a 15-meter tapered beak reduces pressure spikes by 30% and slashes exit boom noise."
+    },
+    {
+      "slug": "submarine-hull-collapse-pressure",
+      "title": "Why Submarines Use Ring Frames Against Deep-Sea Implosion",
+      "angle": "External hydrostatic pressure grows 1 atmosphere every 10 meters, turning tiny out-of-roundness into buckling collapse unless internal T-ring frames stiffen the cylinder."
+    },
+    {
+      "slug": "regenerative-braking-ev-motors",
+      "title": "How Electric Cars Turn Braking Heat Back Into Battery Charge",
+      "angle": "Reversing inverter phase flips the traction motor into a generator, turning wheel momentum into resistive braking torque and recapturing up to 70% of kinetic energy."
+    },
+    {
+      "slug": "cryogenic-fuel-slosh-baffles",
+      "title": "How Rocket Tanks Stop Sloshing Fuel From Flipping Launches",
+      "angle": "Perforated aluminum baffle rings break coherent liquid waves inside propellant tanks, damping side-to-side center-of-mass shifts that overwhelm gimbaled engines."
+    },
+    {
+      "slug": "rail-track-thermal-buckling",
+      "title": "Why Continuously Welded Steel Tracks Don't Snap in Summer Heat",
+      "angle": "Rails are pre-tensioned at a neutral temperature near 35°C and clamped hard to heavy concrete ties so summer expansion stays locked as internal compression."
+    },
+    {
+      "slug": "gps-relativity-clock-drift",
+      "title": "Why GPS Would Drift 11 km Per Day Without Relativity",
+      "angle": "Orbiting atomic clocks run 45 microseconds fast from weaker gravity and 7 microseconds slow from velocity; leaving out that +38-microsecond offset breaks positioning."
+    },
+    {
+      "slug": "turbine-compressor-surge-control",
+      "title": "How Variable Stator Vanes Stop Jet Engines From Stalling",
+      "angle": "Hinged angle-adjusting vanes steer incoming airflow onto spinning compressor blades, preventing sudden back-pressure flow reversal at low RPM or high altitude."
+    },
+    {
+      "slug": "skyscraper-pile-foundation-friction",
+      "title": "How Supertall Towers Stay Upright Using Soil Friction Alone",
+      "angle": "Where bedrock sits too deep, clusters of steel-reinforced concrete piles transmit hundreds of thousands of tons sideways through sheer shaft-to-soil skin friction."
+    },
+    {
+      "slug": "helicopter-swashplate-cyclic-pitch",
+      "title": "How a Helicopter Tilts Blades to Fly Forward Without Flipping",
+      "angle": "A tilted swashplate varies each rotor blade's pitch once per revolution, shifting peak lift slightly early to compensate for 90-degree gyroscopic precession."
+    },
+    {
+      "slug": "ballast-water-ship-stability",
+      "title": "How Empty Cargo Ships Avoid Capsizing in Ocean Storms",
+      "angle": "Pumping thousands of tons of seawater into low keel tanks pulls the center of gravity beneath the center of buoyancy to restore positive righting torque."
+    },
+    {
+      "slug": "nuclear-control-rod-scram-gravity",
+      "title": "Why Reactor Shutdown Rods Drop by Gravity When Power Fails",
+      "angle": "Neutron-absorbing rods hang suspended by electromagnets; losing power breaks the holding current instantly, letting gravity insert rods into the core in under 2 seconds."
+    },
+    {
+      "slug": "parachute-vent-stability-oscillation",
+      "title": "Why Solid Parachutes Have a Hole Cut Right in the Center",
+      "angle": "Trapped air escapes unevenly around solid rims, whipping canopies into violent pendular swings; an apex vent bleeds pressure symmetrically to stabilize descent."
+    }
+  ]
+}

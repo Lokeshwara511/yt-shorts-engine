@@ -1,17 +1,38 @@
 from __future__ import annotations
 
+import json
 import re
+import sqlite3
+from pathlib import Path
+from typing import Any, Optional
 
-from engine import TopicCandidate, TopicSelection, ViralScript
+from pydantic import ValidationError
+
+from engine import (
+    FIVE_BEAT_ORDER,
+    FIVE_BEAT_TO_LEGACY_MAP,
+    FiveBeatScript,
+    TopicCandidate,
+    TopicSelection,
+    ViralScript,
+)
 from engine.config import (
     BANNED_FILLER_PHRASES,
     BANNED_INTRO_OUTRO_PHRASES,
     BANNED_REGEX_PATTERNS,
     CHANNELS,
+    HOOK_STYLES,
     HUMAN_SCALE_ANALOGY_PATTERNS,
     MEASUREMENT_PATTERN,
 )
 from engine.llm_client import call_structured_llm
+
+HOOK_STYLE_GUIDANCE = {
+    "paradox": "Open with a sharp physical contradiction between everyday expectation and the real surviving result.",
+    "rule_of_three": "Open with three ultra-short punchy facts or constraints stacked in one rhythmic hook line.",
+    "failure_first": "Open with the exact moment a naive modern design fails, breaks, or melts under load.",
+    "myth_vs_physics": "Open by naming the popular myth in one crisp clause and colliding it with hard physical reality.",
+}
 
 
 def _split_sentences(text: str) -> list[str]:
@@ -23,6 +44,108 @@ def _split_sentences(text: str) -> list[str]:
 
 def _word_count(text: str) -> int:
     return len(re.findall(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*", text))
+
+
+def select_next_hook_style(channel_key: str, db_path: str | Path = "history.db") -> str:
+    """Rotate hook_style across HOOK_STYLES, avoiding the last 3 rows for `channel_key`."""
+    recent: list[str] = []
+    db_file = Path(db_path)
+    if db_file.exists():
+        conn = sqlite3.connect(str(db_file))
+        try:
+            tables = {
+                row[0]
+                for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            if "uploads" in tables:
+                cols = {
+                    row[1]
+                    for row in conn.execute("PRAGMA table_info(uploads)").fetchall()
+                }
+                if "hook_style" in cols:
+                    rows = conn.execute(
+                        "SELECT hook_style FROM uploads "
+                        "WHERE channel = ? AND hook_style IS NOT NULL AND hook_style != '' "
+                        "ORDER BY id DESC LIMIT 3",
+                        (channel_key,),
+                    ).fetchall()
+                    recent = [str(r[0]).strip().lower() for r in rows]
+        finally:
+            conn.close()
+
+    recent_set = set(recent)
+    for style in HOOK_STYLES:
+        if style not in recent_set:
+            return style
+
+    for style in reversed(recent):
+        if style in HOOK_STYLES:
+            return style
+    return HOOK_STYLES[0]
+
+
+def topic_candidate_from_queue_entry(entry: dict[str, Any]) -> TopicCandidate:
+    """Build a TopicCandidate from a topics.json entry ({slug, title, angle})."""
+    slug = str(entry["slug"]).strip()
+    title = str(entry["title"]).strip()
+    angle = str(entry["angle"]).strip()
+    return TopicCandidate(
+        topic_slug=slug,
+        title=title,
+        paradox_hook=title,
+        physical_mechanism=angle,
+        visual_contrast_score=9,
+        paradox_score=9,
+        is_passive_encyclopedia=False,
+    )
+
+
+def validate_five_beat_payload(
+    payload: FiveBeatScript | dict[str, Any] | str,
+) -> tuple[Optional[FiveBeatScript], list[str]]:
+    """Validate raw JSON/dict/model against the strict 5-beat schema.
+
+    Returns (validated_model, error_messages).
+    """
+    errors: list[str] = []
+    if isinstance(payload, FiveBeatScript):
+        model = payload
+    else:
+        try:
+            if isinstance(payload, str):
+                model = FiveBeatScript.model_validate_json(payload)
+            else:
+                model = FiveBeatScript.model_validate(payload)
+        except ValidationError as exc:
+            for err in exc.errors():
+                loc = ".".join(str(p) for p in err.get("loc", ()))
+                msg = err.get("msg", "invalid value")
+                errors.append(f"Schema error at '{loc}': {msg}")
+            return None, errors
+        except json.JSONDecodeError as exc:
+            return None, [f"Invalid JSON payload: {exc.msg}"]
+
+    if model.hook_style not in HOOK_STYLES:
+        errors.append(f"Missing or invalid hook_style '{model.hook_style}'. Must be one of {list(HOOK_STYLES)}.")
+    if len(model.source_note.strip()) < 10:
+        errors.append("Missing or too-short 'source_note' (provide 1-2 verifiable references).")
+    if not model.closing_loop_line.strip():
+        errors.append("Missing 'closing_loop_line' connecting smoothly back to the opening hook.")
+    if len(model.beats) != 5:
+        errors.append(f"Expected strictly 5 beats {list(FIVE_BEAT_ORDER)}; got {len(model.beats)}.")
+    else:
+        actual_order = tuple(b.arc_beat for b in model.beats)
+        if actual_order != FIVE_BEAT_ORDER:
+            errors.append(
+                f"5-beat order must be strictly {list(FIVE_BEAT_ORDER)}; got {list(actual_order)}."
+            )
+        for idx, b in enumerate(model.beats):
+            if not b.display_text.strip():
+                errors.append(f"Beat {idx} ({b.arc_beat}) has empty display_text.")
+
+    if errors:
+        return None, errors
+    return model, []
 
 
 def score_and_select_topic(channel_key: str, past_slugs: list[str]) -> TopicCandidate:
@@ -77,39 +200,91 @@ Return JSON matching TopicSelection with:
     return best_candidate
 
 
+def _is_five_beat_script(script: ViralScript) -> bool:
+    return bool(
+        script.hook_style is not None
+        or script.source_note.strip()
+        or script.closing_loop_line.strip()
+        or any(b.arc_beat is not None for b in script.beats)
+    )
+
+
 def lint_viral_script(script: ViralScript) -> list[str]:
     errors: list[str] = []
     beats = script.beats
+    five_beat_mode = _is_five_beat_script(script)
 
-    if len(beats) < 5 or len(beats) > 6:
-        errors.append(f"Expected 5 or 6 beats (hook, myth, break, 2-3 mechanism, flip); got {len(beats)}.")
-        return errors
+    if five_beat_mode:
+        if len(beats) != 5:
+            errors.append(f"5-beat arc requires strictly 5 beats; got {len(beats)}.")
+            return errors
 
-    if beats[0].beat_type != "anchor_hook":
-        errors.append("Beat 0 must be 'anchor_hook'.")
-    if beats[1].beat_type != "false_assumption":
-        errors.append("Beat 1 must be 'false_assumption'.")
-    if beats[2].beat_type != "pattern_break":
-        errors.append("Beat 2 must be 'pattern_break'.")
-    if beats[-1].beat_type != "worldview_flip":
-        errors.append("Final beat must be 'worldview_flip'.")
+        expected_legacy = [FIVE_BEAT_TO_LEGACY_MAP[k] for k in FIVE_BEAT_ORDER]
+        actual_legacy = [b.beat_type for b in beats]
+        if actual_legacy != expected_legacy:
+            errors.append(
+                f"5-beat mapped beat_type order must be {expected_legacy}; got {actual_legacy}."
+            )
 
-    pattern_breaks = [b for b in beats if b.beat_type == "pattern_break"]
-    if len(pattern_breaks) != 1:
-        errors.append(f"Must contain exactly 1 'pattern_break' beat; found {len(pattern_breaks)}.")
-    else:
-        pb = pattern_breaks[0]
-        pb_words = _word_count(pb.display_text)
-        if not (1 <= pb_words <= 3):
-            errors.append(f"'pattern_break' must be 1-3 blunt words; got {pb_words} ('{pb.display_text}').")
+        if any(b.arc_beat is not None for b in beats):
+            actual_arc = tuple(b.arc_beat for b in beats)
+            if actual_arc != FIVE_BEAT_ORDER:
+                errors.append(
+                    f"5-beat arc_beat order must be {list(FIVE_BEAT_ORDER)}; got {list(actual_arc)}."
+                )
+
+        if script.hook_style not in HOOK_STYLES:
+            errors.append(f"Missing or invalid hook_style '{script.hook_style}'. Must be one of {list(HOOK_STYLES)}.")
+        if len(script.source_note.strip()) < 10:
+            errors.append("Missing or too-short 'source_note' (require 1-2 verifiable references).")
+        if not script.closing_loop_line.strip():
+            errors.append("Missing 'closing_loop_line' connecting smoothly back to the opening hook.")
+
+        pb = beats[2]
         if not pb.bgm_mute_drop:
-            errors.append("'pattern_break' beat must set bgm_mute_drop=true.")
+            errors.append("'escalation_2' (pattern_break) beat must set bgm_mute_drop=true.")
 
-    mech_beats = [b for b in beats if b.beat_type == "mechanism"]
-    if not (2 <= len(mech_beats) <= 3):
-        errors.append(f"Must contain 2-3 'mechanism' beats; found {len(mech_beats)}.")
-    if not any(b.graphic_data is not None for b in mech_beats):
-        errors.append("At least one 'mechanism' beat must include structured graphic_data for motion graphics.")
+        # Require concrete numbers/mechanics in each escalation beat (beats 1, 2, 3).
+        for esc_idx in (1, 2, 3):
+            esc_beat = beats[esc_idx]
+            label = esc_beat.arc_beat or f"escalation_{esc_idx}"
+            if not re.search(r"\d", esc_beat.display_text):
+                errors.append(
+                    f"Beat {esc_idx} ({label}) must include a concrete number or quantitative mechanic."
+                )
+
+        if not any(b.graphic_data is not None for b in beats[1:4]):
+            errors.append("At least one escalation beat (especially escalation_3) must include graphic_data.")
+    else:
+        if len(beats) < 5 or len(beats) > 6:
+            errors.append(f"Expected 5 or 6 beats (hook, myth, break, 2-3 mechanism, flip); got {len(beats)}.")
+            return errors
+
+        if beats[0].beat_type != "anchor_hook":
+            errors.append("Beat 0 must be 'anchor_hook'.")
+        if beats[1].beat_type != "false_assumption":
+            errors.append("Beat 1 must be 'false_assumption'.")
+        if beats[2].beat_type != "pattern_break":
+            errors.append("Beat 2 must be 'pattern_break'.")
+        if beats[-1].beat_type != "worldview_flip":
+            errors.append("Final beat must be 'worldview_flip'.")
+
+        pattern_breaks = [b for b in beats if b.beat_type == "pattern_break"]
+        if len(pattern_breaks) != 1:
+            errors.append(f"Must contain exactly 1 'pattern_break' beat; found {len(pattern_breaks)}.")
+        else:
+            pb = pattern_breaks[0]
+            pb_words = _word_count(pb.display_text)
+            if not (1 <= pb_words <= 3):
+                errors.append(f"'pattern_break' must be 1-3 blunt words; got {pb_words} ('{pb.display_text}').")
+            if not pb.bgm_mute_drop:
+                errors.append("'pattern_break' beat must set bgm_mute_drop=true.")
+
+        mech_beats = [b for b in beats if b.beat_type == "mechanism"]
+        if not (2 <= len(mech_beats) <= 3):
+            errors.append(f"Must contain 2-3 'mechanism' beats; found {len(mech_beats)}.")
+        if not any(b.graphic_data is not None for b in mech_beats):
+            errors.append("At least one 'mechanism' beat must include structured graphic_data for motion graphics.")
 
     hook_wc = _word_count(beats[0].display_text)
     if hook_wc > 14:
@@ -119,8 +294,12 @@ def lint_viral_script(script: ViralScript) -> list[str]:
 
     full_text = script.full_display_text
     total_words = _word_count(full_text)
-    if not (85 <= total_words <= 110):
-        errors.append(f"Total word count must be strictly 85-110 words (32-40s); got {total_words} words.")
+    if five_beat_mode:
+        if not (120 <= total_words <= 145):
+            errors.append(f"5-beat script word count must be 120-145 words (~45-52s); got {total_words} words.")
+    else:
+        if not (85 <= total_words <= 110):
+            errors.append(f"Total word count must be strictly 85-110 words (32-40s); got {total_words} words.")
 
     all_sentences: list[str] = []
     for idx, beat in enumerate(beats):
@@ -160,39 +339,63 @@ def lint_viral_script(script: ViralScript) -> list[str]:
     return errors
 
 
-def generate_viral_script(channel_key: str, past_slugs: list[str], max_attempts: int = 4) -> ViralScript:
+def generate_viral_script(
+    channel_key: str,
+    past_slugs: list[str],
+    max_attempts: int = 4,
+    topic_override: TopicCandidate | dict[str, Any] | None = None,
+    db_path: str | Path = "history.db",
+    hook_style_override: Optional[str] = None,
+) -> ViralScript:
     cfg = CHANNELS[channel_key]
-    topic = score_and_select_topic(channel_key, past_slugs)
+
+    if topic_override is None:
+        topic = score_and_select_topic(channel_key, past_slugs)
+    elif isinstance(topic_override, TopicCandidate):
+        topic = topic_override
+    else:
+        topic = topic_candidate_from_queue_entry(topic_override)
+
+    selected_hook_style = (
+        hook_style_override
+        if hook_style_override in HOOK_STYLES
+        else select_next_hook_style(channel_key, db_path=db_path)
+    )
+    hook_instruction = HOOK_STYLE_GUIDANCE[selected_hook_style]
 
     base_prompt = f"""
 You are a senior YouTube Shorts retention writer for '{cfg['name']}'.
-Write a punchy spoken script for this verified physical paradox:
+Write a punchy spoken 5-beat script for this verified physical paradox:
 - topic_slug: {topic.topic_slug}
 - topic_title: {topic.title}
 - paradox_hook: {topic.paradox_hook}
 - core_mechanism: {topic.physical_mechanism}
+- required hook_style: {selected_hook_style} ({hook_instruction})
 
-STRICT STRUCTURE — "Anchor -> Myth -> Pattern Break -> Mechanism -> Flip":
-Total spoken length across ALL beats: STRICTLY 85 to 110 words (32-40 seconds).
+STRICT 5-BEAT STRUCTURE (Total spoken length across ALL 5 beats: 120 to 145 words, ~45-52 seconds):
 Zero greetings. Zero summary outros. Zero "subscribe" or CTA lines.
 
-EXACT BEAT ORDER (5 or 6 beats total):
-1. anchor_hook (0:00-0:03, MAX 14 words): Put a familiar everyday object/experience side-by-side with the impossible engineering fact.
-   Also fill split_left_label, split_right_label (short punchy caps like "10 YEARS" vs "1,600 YEARS"),
+EXACT BEAT ORDER (strictly 5 beats):
+1. paradox_hook (MAX 14 words, visual_layer="motion_graphic"):
+   Use hook_style='{selected_hook_style}'.
+   Fill split_left_label, split_right_label (short punchy caps like "10 YEARS" vs "1,600 YEARS"),
    and split_left_query / split_right_query for real Wikimedia/NASA photos.
-   Set visual_layer="motion_graphic".
-2. false_assumption (0:03-0:08): State what people instinctively assume explains it.
-   Set visual_layer="real_media".
-3. pattern_break (STRICTLY 1 to 3 blunt words ONLY, e.g., "Wrong." / "It failed." / "Not even close."):
-   MUST set bgm_mute_drop=true. Set visual_layer="real_media".
-4. mechanism (2 or 3 tight beats, 0:08-0:28): Explain ONLY the single core physical mechanism using vivid physical verbs
-   (crushes, seals, melts, traps, locks, channels, cools).
-   EVERY technical number MUST be paired with an everyday human-scale comparison
-   (e.g., "thinner than a human hair", "3x its melting point", "heavier than a school bus").
-   At least one mechanism beat MUST set visual_layer="motion_graphic" and populate graphic_data with real numeric comparison values.
-   Reserve visual_layer="flux_ai" ONLY for shots no real camera can capture (MAX 2-3 beats total).
-5. worldview_flip (0:28-0:36): End on a sharp, counterintuitive mental flip that sparks comments — NEVER a polite wrap-up.
-   Optionally end with a Sentence-Bridge clause that loops cleanly into word 1 (set uses_sentence_bridge=true if so).
+2. escalation_1 (visual_layer="real_media"):
+   State the false assumption / first physical constraint WITH at least one concrete number.
+3. escalation_2 (visual_layer="real_media", bgm_mute_drop=true):
+   Break the naive expectation sharply WITH a concrete number or measured physical fact.
+4. escalation_3 (visual_layer="motion_graphic"):
+   Explain the core physical mechanism using vivid physical verbs and concrete measurements paired
+   with an everyday human-scale comparison (e.g., "thinner than a human hair", "3x its melting point").
+   Populate graphic_data with real numeric comparison values.
+5. mechanism_twist (visual_layer="real_media"):
+   Deliver the counterintuitive payoff and END with closing_loop_line so the last sentence loops
+   smoothly back into word 1 of paradox_hook. Set closing_loop_line equal to that final sentence.
+
+REQUIRED TOP-LEVEL METADATA:
+- hook_style: strictly "{selected_hook_style}"
+- source_note: 1-2 verifiable real-world references (paper, museum/ASI report, NASA/IEEE spec, textbook)
+- closing_loop_line: exact final sentence that bridges smoothly back to paradox_hook
 
 SPOKEN-EAR RHYTHM RULES (ENFORCED BY STRICT PYTHON LINTER):
 - EVERY single sentence MUST be 14 words or fewer. Aim for 7-10 words average.
@@ -202,7 +405,7 @@ SPOKEN-EAR RHYTHM RULES (ENFORCED BY STRICT PYTHON LINTER):
   standing X meters, delve, intricate, tapestry, unsung, in conclusion, did you know,
   have you ever, baffles scientists, nobody knows how, subscribe.
 
-Return ONLY valid JSON matching ViralScript.
+Return ONLY valid JSON matching FiveBeatScript.
 """
 
     prompt = base_prompt
@@ -210,20 +413,46 @@ Return ONLY valid JSON matching ViralScript.
     best_error_count = 999
 
     for attempt in range(1, max_attempts + 1):
-        print(f"[Script Engine] Generating '{topic.topic_slug}' (attempt {attempt}/{max_attempts})...")
-        script = call_structured_llm(prompt, ViralScript, temperature=0.7 if attempt == 1 else 0.55)
-        script.topic_slug = topic.topic_slug
+        print(
+            f"[Script Engine] Generating 5-beat '{topic.topic_slug}' "
+            f"(hook_style={selected_hook_style}, attempt {attempt}/{max_attempts})..."
+        )
+        try:
+            raw_five_beat = call_structured_llm(prompt, FiveBeatScript, temperature=0.7 if attempt == 1 else 0.55)
+        except KeyError:
+            raise
+        except Exception as exc:
+            err_msg = f"Schema validation failed on attempt {attempt}: {exc}"
+            print(f"[Script Engine] {err_msg}")
+            prompt = (
+                f"{base_prompt}\n\n"
+                f"YOUR PREVIOUS OUTPUT FAILED SCHEMA VALIDATION. FIX THIS ERROR:\n- {err_msg}"
+            )
+            continue
+
+        validated, schema_errors = validate_five_beat_payload(raw_five_beat)
+        if schema_errors or validated is None:
+            print(f"[Script Engine] 5-beat schema check failed ({len(schema_errors)} issue(s)):")
+            for err in schema_errors:
+                print(f"  - {err}")
+            feedback = "\n".join(f"- {e}" for e in schema_errors)
+            prompt = (
+                f"{base_prompt}\n\n"
+                f"YOUR PREVIOUS DRAFT WAS MISSING REQUIRED 5-BEAT FIELDS. FIX ALL ERRORS:\n{feedback}"
+            )
+            continue
+
+        validated.topic_slug = topic.topic_slug
+        validated.hook_style = selected_hook_style  # type: ignore[assignment]
+        script = validated.to_viral_script()
 
         for b in script.beats:
-            if b.beat_type == "pattern_break":
-                b.bgm_mute_drop = True
-            else:
-                b.bgm_mute_drop = False
+            b.bgm_mute_drop = (b.beat_type == "pattern_break")
 
         errors = lint_viral_script(script)
         if not errors:
             wc = _word_count(script.full_display_text)
-            print(f"[Spoken-Ear Linter] PASSED on attempt {attempt} ({wc} words, {len(script.beats)} beats).")
+            print(f"[Spoken-Ear Linter] PASSED on attempt {attempt} ({wc} words, {len(script.beats)} beats, hook={script.hook_style}).")
             return script
 
         print(f"[Spoken-Ear Linter] Failed attempt {attempt} with {len(errors)} issue(s):")
@@ -239,10 +468,14 @@ Return ONLY valid JSON matching ViralScript.
             f"{base_prompt}\n\n"
             f"YOUR PREVIOUS DRAFT FAILED THE SPOKEN-EAR LINTER. FIX EVERY SINGLE ERROR BELOW:\n"
             f"{feedback}\n\n"
-            f"Previous draft JSON for repair:\n{script.model_dump_json()}"
+            f"Previous draft JSON for repair:\n{validated.model_dump_json()}"
         )
 
-    assert best_script is not None
+    if best_script is None:
+        raise RuntimeError(
+            f"Failed to produce a schema-valid 5-beat script for '{topic.topic_slug}' after {max_attempts} attempts."
+        )
+
     best_script.topic_slug = topic.topic_slug
     for b in best_script.beats:
         b.bgm_mute_drop = (b.beat_type == "pattern_break")
@@ -251,3 +484,4 @@ Return ONLY valid JSON matching ViralScript.
         f"(remaining notes: {lint_viral_script(best_script)})"
     )
     return best_script
+

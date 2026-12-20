@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import sqlite3
+from pathlib import Path
+from typing import Optional
+
 GEMINI_FREE_MODELS = [
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
@@ -15,6 +19,136 @@ GROQ_VISION_MODEL = "qwen/qwen3.8-27b"
 
 ENGLISH_ONLY_LOCALIZATIONS = True
 ENGLISH_MARKET_LOCALES = ["en", "en-IN", "en-US", "en-GB", "en-CA", "en-AU"]
+
+VIDEO_WIDTH = 1080
+VIDEO_HEIGHT = 1920
+VIDEO_FPS = 30
+SAFE_ZONE = {
+    "x_min": 48,
+    "x_max": 888,
+    "y_min": 288,
+    "y_max": 1248,
+}
+CAPTION_SAFE_ZONE = {
+    "center_x": 468,
+    "x_min": 48,
+    "x_max": 888,
+    "y_min": 900,
+    "y_max": 1248,
+    "max_words": 4,
+}
+PRE_TWIST_MUTE_SEC = 0.4
+
+HOOK_STYLES = ("paradox", "rule_of_three", "failure_first", "myth_vs_physics")
+
+CHANNEL_BRAND_TOKENS = {
+    "bharat": {
+        "primary": "#10182B",
+        "accent": "#E07A1F",
+        "surface": "#171D28",
+        "text": "#F6F2E9",
+        "verified": "#22C55E",
+        "alert": "#EF4444",
+        "fonts": {
+            "display": "Oswald",
+            "body": "Inter",
+            "caption": "Montserrat",
+        },
+        "voice": "en-US-GuyNeural",
+    },
+    "engineered": {
+        "primary": "#0B1220",
+        "accent": "#00C2FF",
+        "surface": "#0E1726",
+        "text": "#F1F5F9",
+        "amber": "#F59E0B",
+        "alert": "#EF4444",
+        "fonts": {
+            "display": "Space Grotesk",
+            "body": "Inter",
+            "mono": "JetBrains Mono",
+        },
+        "voice": "am_michael",
+    },
+}
+
+CHANNEL_HASHTAGS = {
+    "bharat": ["#BharatUnfolded", "#AncientEngineering", "#IndianArchitecture"],
+    "engineered": ["#EngineeredTruth", "#MechanicalEngineering", "#Physics"],
+}
+
+BGM_TRACK_POOLS = {
+    "bharat": [
+        "assets/bgm_ancient_01.mp3",
+        "assets/bgm_ancient_02.mp3",
+        "assets/bgm_ancient_03.mp3",
+        "assets/bgm_ancient.mp3",
+    ],
+    "engineered": [
+        "assets/bgm_tech_01.mp3",
+        "assets/bgm_tech_02.mp3",
+        "assets/bgm_tech_03.mp3",
+        "assets/bgm_tech.mp3",
+    ],
+}
+
+
+def pick_bgm_track(
+    channel: str,
+    db_path: str | Path = "history.db",
+    pool: Optional[list[str]] = None,
+) -> Optional[str]:
+    """Pick a BGM track for `channel`, avoiding tracks played in the last 2 runs.
+
+    Falls back gracefully if fewer tracks exist on disk or if `history.db` is missing
+    or lacks the `bgm_track` column. Returns `None` when no track files exist on disk.
+    """
+    candidates = list(pool if pool is not None else BGM_TRACK_POOLS.get(channel, []))
+    if not candidates:
+        return None
+
+    existing = [track for track in candidates if Path(track).exists()]
+    if not existing:
+        return None
+
+    recent: list[str] = []
+    db_file = Path(db_path)
+    if db_file.exists():
+        conn = sqlite3.connect(str(db_file))
+        try:
+            tables = {
+                row[0]
+                for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            if "uploads" in tables:
+                cols = {
+                    row[1]
+                    for row in conn.execute("PRAGMA table_info(uploads)").fetchall()
+                }
+                if "bgm_track" in cols:
+                    rows = conn.execute(
+                        "SELECT bgm_track FROM uploads "
+                        "WHERE channel = ? AND bgm_track IS NOT NULL AND bgm_track != '' "
+                        "ORDER BY id DESC LIMIT 2",
+                        (channel,),
+                    ).fetchall()
+                    recent = [str(r[0]) for r in rows]
+        finally:
+            conn.close()
+
+    recent_set = set(recent)
+    fresh = [track for track in existing if track not in recent_set]
+    if fresh:
+        return fresh[0]
+
+    # Fewer than 3 tracks exist on disk: avoid the most recent run if possible.
+    if recent and len(existing) > 1:
+        for track in existing:
+            if track != recent[0]:
+                return track
+
+    return existing[0]
+
 
 BANNED_FILLER_PHRASES = [
     "catalyzes",
@@ -116,8 +250,11 @@ CHANNELS = {
         "tts_engine": "edge",
         "voice": "en-US-GuyNeural",
         "bgm_mood": "ancient",
+        "bgm_pool": BGM_TRACK_POOLS["bharat"],
         "theme": "stone_gold",
         "highlight_color": "&H0000D7FF",
+        "brand": CHANNEL_BRAND_TOKENS["bharat"],
+        "hashtags": CHANNEL_HASHTAGS["bharat"],
         "beat_prosody": {
             "anchor_hook": {"rate": "+6%", "pitch": "+2Hz"},
             "false_assumption": {"rate": "+1%", "pitch": "+0Hz"},
@@ -136,8 +273,11 @@ CHANNELS = {
         "tts_engine": "kokoro",
         "voice": "am_michael",
         "bgm_mood": "tech",
+        "bgm_pool": BGM_TRACK_POOLS["engineered"],
         "theme": "carbon_cyan",
         "highlight_color": "&H00FFFF00",
+        "brand": CHANNEL_BRAND_TOKENS["engineered"],
+        "hashtags": CHANNEL_HASHTAGS["engineered"],
         "beat_prosody": {
             "anchor_hook": {"speed": 1.08, "pitch_factor": 1.02},
             "false_assumption": {"speed": 1.02, "pitch_factor": 1.00},

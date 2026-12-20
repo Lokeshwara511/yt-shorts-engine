@@ -485,15 +485,24 @@ def mix_audio_with_mute_drop(
     mute_drop_window: Optional[tuple[float, float]],
     impact_sfx_time: Optional[float],
     out_master_wav: str,
+    extra_mute_windows: Optional[list[tuple[float, float]]] = None,
 ) -> str:
     bgm_filters = [
         f"atrim=0:{duration_sec:.4f}",
         "asetpts=PTS-STARTPTS",
         "loudnorm=I=-15:TP=-2:LRA=7,volume=-20dB",
     ]
+    mute_windows: list[tuple[float, float]] = []
     if mute_drop_window is not None:
-        m_start, m_end = mute_drop_window
-        bgm_filters.append(f"volume=0:enable='between(t,{m_start:.4f},{m_end:.4f})'")
+        mute_windows.append(mute_drop_window)
+    for win in extra_mute_windows or []:
+        if win is not None and win[1] > win[0]:
+            mute_windows.append(win)
+    for m_start, m_end in mute_windows:
+        s = max(0.0, float(m_start))
+        e = min(duration_sec, float(m_end))
+        if e > s:
+            bgm_filters.append(f"volume=0:enable='between(t,{s:.4f},{e:.4f})'")
 
     bgm_chain = ",".join(bgm_filters)
 

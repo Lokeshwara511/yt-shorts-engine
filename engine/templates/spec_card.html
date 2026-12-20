@@ -4,25 +4,59 @@
 <meta charset="utf-8" />
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 1080px; height: 1920px; overflow: hidden; }
-  body.stone_gold { background: #14110d; --accent: #f0be52; --card-bg: rgba(20, 16, 12, 0.88); --border: rgba(240, 190, 82, 0.55); --font-head: Georgia, "DejaVu Serif", serif; --font-ui: "DejaVu Sans", "Liberation Sans", sans-serif; }
-  body.carbon_cyan { background: #070b10; --accent: #00e5ff; --card-bg: rgba(8, 14, 22, 0.90); --border: rgba(0, 229, 255, 0.55); --font-head: "DejaVu Sans Mono", "Liberation Mono", monospace; --font-ui: "DejaVu Sans Mono", "Liberation Mono", monospace; }
-  .bg-photo { position: absolute; inset: 0; width: 1080px; height: 1920px; object-fit: cover; opacity: 0.48; transform-origin: center center; }
-  .scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.35) 50%, rgba(0,0,0,0.82) 100%); }
-  .card { position: relative; z-index: 2; width: 930px; margin: 240px 75px 0 75px; padding: 44px; border-radius: 24px; background: var(--card-bg); border: 2px solid var(--border); box-shadow: 0 26px 72px rgba(0,0,0,0.72); color: #ffffff; font-family: var(--font-ui); }
-  .badge { display: inline-block; padding: 10px 20px; border-radius: 999px; background: rgba(255,255,255,0.08); border: 2px solid var(--accent); color: var(--accent); font-size: 22px; font-weight: 800; letter-spacing: 3px; text-transform: uppercase; margin-bottom: 24px; }
-  .headline { font-family: var(--font-head); font-size: 50px; line-height: 1.18; font-weight: 800; margin-bottom: 28px; }
-  .accent-bar { height: 6px; width: 100%; background: var(--accent); border-radius: 4px; transform-origin: left center; margin-bottom: 28px; }
-  .stat-wrap { display: flex; align-items: baseline; gap: 22px; margin-bottom: 22px; }
-  .stat-val { font-size: 76px; font-weight: 900; color: var(--accent); line-height: 1; }
-  .stat-lbl { font-size: 30px; color: rgba(255,255,255,0.86); font-weight: 700; }
-  .note { font-size: 30px; line-height: 1.35; color: rgba(242,246,252,0.92); }
+  html, body { width: 1080px; height: 1920px; overflow: hidden; background: var(--primary, #10182B); }
+  body {
+    --primary: #10182B;
+    --accent: #E07A1F;
+    --surface: #171D28;
+    --text: #F6F2E9;
+    --ok: #22C55E;
+    --amber: #F59E0B;
+    --alert: #EF4444;
+    --font-display: 'Oswald', 'Arial Narrow', 'DejaVu Sans', sans-serif;
+    --font-body: 'Inter', 'DejaVu Sans', sans-serif;
+    --font-accent: 'Montserrat', 'DejaVu Sans', sans-serif;
+    color: var(--text);
+    font-family: var(--font-body);
+  }
+  .bg-photo { position: absolute; inset: 0; width: 1080px; height: 1920px; object-fit: cover; opacity: 0.42; transform-origin: center center; }
+  .scrim { position: absolute; inset: 0; background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 82%, transparent) 0%, color-mix(in srgb, var(--primary) 42%, transparent) 50%, color-mix(in srgb, var(--primary) 88%, transparent) 100%); }
+  .card {
+    position: relative; position: absolute; left: 48px; top: 300px; z-index: 2; width: 840px; max-height: 572px;
+    padding: 36px 34px; border-radius: 22px;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    border: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    box-shadow: 0 24px 68px rgba(0,0,0,0.70);
+    overflow: hidden;
+  }
+  .top-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 20px; }
+  .badge { display: inline-block; padding: 8px 18px; border-radius: 999px; background: rgba(255,255,255,0.08); border: 2px solid var(--accent); color: var(--accent); font-family: var(--font-accent); font-size: 20px; font-weight: 800; letter-spacing: 2.5px; text-transform: uppercase; }
+  .status-pill {
+    display: none; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 999px;
+    font-family: var(--font-accent); font-size: 20px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase;
+  }
+  .status-pill.fail { display: inline-flex; background: rgba(239,68,68,0.18); border: 2px solid var(--alert); color: var(--alert); }
+  .status-pill.pass { display: inline-flex; background: rgba(34,197,94,0.18); border: 2px solid var(--ok); color: var(--ok); }
+  .headline { font-family: var(--font-display); font-size: 44px; line-height: 1.14; font-weight: 700; margin-bottom: 20px; color: var(--text); }
+  .accent-bar { height: 6px; width: 100%; background: var(--accent); border-radius: 4px; transform-origin: left center; margin-bottom: 22px; }
+  .accent-bar.fail { background: var(--alert); }
+  .accent-bar.pass { background: var(--ok); }
+  .stat-wrap { display: flex; align-items: baseline; gap: 18px; margin-bottom: 18px; }
+  .stat-val { font-family: var(--font-accent); font-size: 64px; font-weight: 900; color: var(--accent); line-height: 1; }
+  .stat-lbl { font-size: 26px; color: rgba(241,245,249,0.88); font-weight: 700; }
+  .note { font-size: 26px; line-height: 1.32; color: rgba(246,242,233,0.92); }
 </style>
 </head>
-<body class="stone_gold">
+<body>
   <img id="bgPhoto" class="bg-photo" /><div class="scrim"></div>
-  <div id="card" class="card">
-    <div id="badge" class="badge">KEY MECHANISM</div>
+  <div id="card" class="card" data-safe-zone="true" data-zone-name="spec_card">
+    <div class="top-row">
+      <div id="badge" class="badge">KEY MECHANISM</div>
+      <div id="statusPill" class="status-pill" data-safe-zone="true" data-zone-name="status_badge">
+        <svg id="statusIcon" width="24" height="24" viewBox="0 0 24 24" fill="none"></svg>
+        <span id="statusText"></span>
+      </div>
+    </div>
     <div id="headline" class="headline"></div>
     <div id="bar" class="accent-bar"></div>
     <div id="statWrap" class="stat-wrap"><div id="statVal" class="stat-val"></div><div id="statLbl" class="stat-lbl"></div></div>
@@ -30,8 +64,45 @@
   </div>
 <script>
   const easeOutCubic = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+  function applyBrand(tokens) {
+    if (!tokens) return;
+    const r = document.documentElement.style;
+    const b = document.body.style;
+    const set = (k, v) => { if (v) { r.setProperty(k, v); b.setProperty(k, v); } };
+    set("--primary", tokens.primary);
+    set("--accent", tokens.accent);
+    set("--surface", tokens.surface);
+    set("--text", tokens.text);
+    set("--ok", tokens.verified || "#22C55E");
+    set("--amber", tokens.amber || "#F59E0B");
+    set("--alert", tokens.alert || "#EF4444");
+    const f = tokens.fonts || {};
+    if (f.display) set("--font-display", `'${f.display}', 'DejaVu Sans', sans-serif`);
+    if (f.body) set("--font-body", `'${f.body}', 'DejaVu Sans', sans-serif`);
+    if (f.mono || f.caption) set("--font-accent", `'${f.mono || f.caption}', 'DejaVu Sans', sans-serif`);
+  }
+  function applyStatus(status, label) {
+    const pill = document.getElementById("statusPill");
+    const icon = document.getElementById("statusIcon");
+    const txt = document.getElementById("statusText");
+    const bar = document.getElementById("bar");
+    pill.className = "status-pill";
+    bar.className = "accent-bar";
+    if (status === "fail") {
+      pill.classList.add("fail");
+      bar.classList.add("fail");
+      txt.textContent = label || "FAIL";
+      icon.innerHTML = '<path d="M5 5L19 19M19 5L5 19" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/>';
+    } else if (status === "pass") {
+      pill.classList.add("pass");
+      bar.classList.add("pass");
+      txt.textContent = label || "VERIFIED";
+      icon.innerHTML = '<path d="M4 12.5L9.5 18L20 6" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>';
+    }
+  }
   window.__init = async function(payload) {
-    document.body.className = payload.theme || "stone_gold";
+    applyBrand(payload.brand_tokens);
+    applyStatus(payload.state_status || "", payload.state_label || "");
     document.getElementById("badge").textContent = payload.badge || "KEY SPEC";
     document.getElementById("headline").textContent = payload.headline || "";
     document.getElementById("statVal").textContent = payload.stat_value || "";
@@ -45,7 +116,7 @@
     const p = Math.min(1, Math.max(0, t / Math.max(0.1, duration)));
     document.getElementById("bgPhoto").style.transform = `scale(${(1.0 + 0.08 * p).toFixed(4)})`;
     const cP = easeOutCubic(t / 0.25), card = document.getElementById("card");
-    card.style.opacity = cP.toFixed(3); card.style.transform = `translateY(${((1 - cP) * 32).toFixed(1)}px)`;
+    card.style.opacity = cP.toFixed(3); card.style.transform = `translateY(${((1 - cP) * 18).toFixed(1)}px)`;
     document.getElementById("bar").style.transform = `scaleX(${easeOutCubic((t - 0.12) / 0.45).toFixed(3)})`;
   };
 </script>
