@@ -183,3 +183,4 @@ class AudioPackage(BaseModel):
     beat_timings: list[BeatTiming]
     mute_drop_window: Optional[tuple[float, float]] = None
     impact_sfx_time: Optional[float] = None
+    qa_report: Optional[dict] = None

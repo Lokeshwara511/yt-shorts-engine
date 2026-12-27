@@ -282,6 +282,7 @@ async def run_pipeline_once(
                     "bgm_track": bgm_track,
                     "hook_style": script.hook_style,
                     "source_note": script.source_note,
+                    "voiceover_qa": audio_pkg.qa_report,
                     "script": script.model_dump(),
                     "render": render_res.model_dump(),
                     "metadata": meta.model_dump(),
@@ -291,6 +292,16 @@ async def run_pipeline_once(
             encoding="utf-8",
         )
         return out_mp4
+
+    qa_report = audio_pkg.qa_report or {}
+    allow_unsafe = os.getenv("ALLOW_UNSAFE_VO_UPLOAD", "").strip().lower() in {"1", "true", "yes"}
+    if qa_report and not qa_report.get("passed", True) and not allow_unsafe:
+        defects = "; ".join(qa_report.get("critical_defects") or ["Voice-over score below threshold"])
+        raise RuntimeError(
+            f"[VO Upload Gate BLOCKED] Voice-over failed pre-upload QA "
+            f"(score={qa_report.get('score')}/100): {defects}. "
+            f"Run with DRY_RUN=1 to inspect, or set ALLOW_UNSAFE_VO_UPLOAD=1 to override."
+        )
 
     return upload_to_youtube(channel_key, render_res.video_path, meta)
 

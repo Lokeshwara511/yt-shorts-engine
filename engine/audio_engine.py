@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -14,6 +15,7 @@ from groq import Groq
 
 from engine import AudioPackage, BeatTiming, ScriptBeat, ViralScript, WordTimestamp
 from engine.config import CHANNELS, GROQ_WHISPER_MODEL, PHONETIC_MAP_BHARAT
+from engine.voiceover_analyzer import analyze_and_remediate_voiceover, analyze_voiceover
 
 SAMPLE_RATE = 48000
 _KOKORO_PIPELINE = None
@@ -80,14 +82,26 @@ def _normalize_spoken_for_clone(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-def _strip_dead_air(in_wav: str, out_wav: str) -> float:
-    afilter = (
-        "silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB:detection=peak,"
-        "areverse,"
-        "silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB:detection=peak,"
-        "areverse,"
-        "silenceremove=stop_periods=-1:stop_duration=0.15:stop_threshold=-42dB:detection=peak"
-    )
+def _strip_dead_air(in_wav: str, out_wav: str, preserve_internal_pauses: bool = False) -> float:
+    if preserve_internal_pauses:
+        afilter = (
+            "silenceremove=start_periods=1:start_duration=0:start_threshold=-44dB:detection=peak,"
+            "areverse,"
+            "silenceremove=start_periods=1:start_duration=0:start_threshold=-44dB:detection=peak,"
+            "afade=t=in:st=0:d=0.01,"
+            "areverse,"
+            "afade=t=in:st=0:d=0.01"
+        )
+    else:
+        afilter = (
+            "silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB:detection=peak,"
+            "areverse,"
+            "silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB:detection=peak,"
+            "afade=t=in:st=0:d=0.01,"
+            "areverse,"
+            "silenceremove=stop_periods=-1:stop_duration=0.15:stop_threshold=-42dB:detection=peak,"
+            "afade=t=in:st=0:d=0.01"
+        )
     _run_cmd(
         [
             "ffmpeg",
@@ -171,7 +185,20 @@ async def synthesize_beat_wav(
                     raise RuntimeError("Chatterbox MLX returned empty audio.")
                 cb_wav = str(work_dir / f"beat_{beat_idx:02d}_cb.wav")
                 sf.write(cb_wav, np.concatenate(chunks), model_sr)
-                af = "highpass=f=75,volume=-1.5dB" if (beat.beat_type == "pattern_break" or beat.bgm_mute_drop) else "highpass=f=75"
+                # Gentle broadcast vocal chain (Master QA standard): natural pace, mild noise control
+                # without gate pumping/watery artifacts, light mud trim, subtle presence lift, controlled de-ess.
+                af_parts = [
+                    "atempo=0.90",
+                    "highpass=f=85",
+                    "afftdn=nf=-20",
+                    "equalizer=f=260:t=q:w=1.4:g=-2.0",
+                    "equalizer=f=3000:t=q:w=1.4:g=1.8",
+                    "equalizer=f=6800:t=q:w=2.0:g=-3.0",
+                    "lowpass=f=11500",
+                    "acompressor=threshold=-20dB:ratio=2.2:attack=12:release=90:makeup=1.5",
+                ]
+                if beat.beat_type == "pattern_break" or beat.bgm_mute_drop:
+                    af_parts.append("volume=-1.5dB")
                 _run_cmd(
                     [
                         "ffmpeg",
@@ -179,7 +206,7 @@ async def synthesize_beat_wav(
                         "-i",
                         cb_wav,
                         "-af",
-                        af,
+                        ",".join(af_parts),
                         "-ar",
                         str(SAMPLE_RATE),
                         "-ac",
@@ -285,7 +312,7 @@ async def synthesize_beat_wav(
                 ]
             )
 
-    dur = _strip_dead_air(raw_wav, clean_wav)
+    dur = _strip_dead_air(raw_wav, clean_wav, preserve_internal_pauses=synthesized_chatterbox)
     return clean_wav, dur
 
 
@@ -311,11 +338,11 @@ def concatenate_beats_with_contrast_gaps(
         if idx > 0:
             prev_beat = beats[idx - 1]
             if beat.beat_type == "pattern_break":
-                gap_sec = 0.15
+                gap_sec = 0.38
             elif prev_beat.beat_type == "pattern_break":
-                gap_sec = 0.20
+                gap_sec = 0.28
             else:
-                gap_sec = 0.06
+                gap_sec = 0.22
 
             gap_wav = str(work_dir / f"gap_{idx:02d}.wav")
             _write_silence_wav(gap_wav, gap_sec)
@@ -583,14 +610,15 @@ def mix_audio_with_mute_drop(
 
     bgm_chain = ",".join(bgm_filters)
 
+    # Single-pass mastering loudnorm (avoid double-loudnorm flattening of vocal LRA)
     if impact_sfx_time is not None:
         delay_ms = max(0, int(round(impact_sfx_time * 1000)))
         filter_complex = (
-            f"[0:a]loudnorm=I=-15:TP=-2:LRA=9[v_norm];"
+            f"[0:a]atrim=0:{duration_sec:.4f},asetpts=PTS-STARTPTS[v_clean];"
             f"[1:a]{bgm_chain}[bgm_ducked];"
             f"[2:a]volume=0.55,adelay={delay_ms}|{delay_ms}[sfx_hit];"
-            f"[v_norm][bgm_ducked][sfx_hit]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
-            f"loudnorm=I=-14:TP=-1.5:LRA=9,"
+            f"[v_clean][bgm_ducked][sfx_hit]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
+            f"loudnorm=I=-14:TP=-1.5:LRA=11,"
             f"atrim=0:{duration_sec:.4f},asetpts=PTS-STARTPTS[master]"
         )
         cmd = [
@@ -616,10 +644,10 @@ def mix_audio_with_mute_drop(
         ]
     else:
         filter_complex = (
-            f"[0:a]loudnorm=I=-15:TP=-2:LRA=9[v_norm];"
+            f"[0:a]atrim=0:{duration_sec:.4f},asetpts=PTS-STARTPTS[v_clean];"
             f"[1:a]{bgm_chain}[bgm_ducked];"
-            f"[v_norm][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-            f"loudnorm=I=-14:TP=-1.5:LRA=9,"
+            f"[v_clean][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            f"loudnorm=I=-14:TP=-1.5:LRA=11,"
             f"atrim=0:{duration_sec:.4f},asetpts=PTS-STARTPTS[master]"
         )
         cmd = [
@@ -674,12 +702,14 @@ def find_human_voiceover(
 def clean_human_voiceover(in_audio: str, out_wav: str) -> float:
     """Convert any Mac/phone voice recording (.m4a/.wav/.mp3) to clean 48kHz mono PCM."""
     afilter = (
-        "highpass=f=80,"
-        "afftdn=nf=-25,"
+        "highpass=f=85,"
+        "afftdn=nf=-20,"
         "silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB:detection=peak,"
         "areverse,"
         "silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB:detection=peak,"
-        "areverse"
+        "afade=t=in:st=0:d=0.01,"
+        "areverse,"
+        "afade=t=in:st=0:d=0.01"
     )
     _run_cmd(
         [
@@ -846,6 +876,17 @@ async def build_audio_package(
         )
         words = transcribe_with_whisper(voice_only_wav, script.full_display_text, work_dir)
 
+    # Analyze and automatically remediate fixable voice-over defects BEFORE mixing & rendering
+    voice_only_wav, words, beat_timings, total_dur, voice_report = analyze_and_remediate_voiceover(
+        voice_wav=voice_only_wav,
+        script=script,
+        words=words,
+        beat_timings=beat_timings,
+        work_dir=work_dir,
+        retranscribe_fn=lambda p: transcribe_with_whisper(p, script.full_display_text, work_dir),
+        realign_beats_fn=align_beats_to_words,
+    )
+
     mute_window, impact_time = locate_pattern_break_timing(beat_timings, words, total_dur)
 
     bgm_wav = ensure_bgm_wav(channel_key, total_dur, work_dir)
@@ -862,10 +903,37 @@ async def build_audio_package(
         out_master_wav=master_wav,
     )
 
+    master_report = analyze_voiceover(
+        master_wav,
+        script=script,
+        words=words,
+        beat_timings=beat_timings,
+        stage="master",
+        voice_only_lufs=voice_report.metrics.integrated_lufs,
+        work_dir=work_dir,
+    )
+    combined_passed = voice_report.passed and master_report.passed
+    status = "PASS" if combined_passed else "FAIL"
     print(
-        f"[Audio] Mastered -14 LUFS ({total_dur:.2f}s) | "
+        f"[Audio QC {status}] Score: {master_report.score}/100 (VO: {voice_report.score}/100) | "
+        f"Integrated: {master_report.metrics.integrated_lufs} LUFS | "
+        f"LRA: {master_report.metrics.lra_lu} LU | True Peak: {master_report.metrics.true_peak_dbtp} dBTP | "
+        f"{master_report.metrics.sample_rate} Hz {master_report.metrics.channels}ch ({total_dur:.2f}s) | "
         f"BGM Mute-Drop: {mute_window} | Impact SFX: {impact_time}s"
     )
+    for issue in list(dict.fromkeys(voice_report.critical_defects + master_report.critical_defects)):
+        print(f"[Audio QC CRITICAL] {issue}")
+    for warn in list(dict.fromkeys(voice_report.warnings + master_report.warnings)):
+        print(f"[Audio QC WARN] {warn}")
+
+    qa_payload = {
+        "passed": combined_passed,
+        "score": min(voice_report.score, master_report.score),
+        "critical_defects": list(dict.fromkeys(voice_report.critical_defects + master_report.critical_defects)),
+        "warnings": list(dict.fromkeys(voice_report.warnings + master_report.warnings)),
+        "voice_only": voice_report.model_dump(),
+        "master": master_report.model_dump(),
+    }
     return AudioPackage(
         master_audio_path=master_wav,
         voice_only_path=voice_only_wav,
@@ -874,4 +942,92 @@ async def build_audio_package(
         beat_timings=beat_timings,
         mute_drop_window=mute_window,
         impact_sfx_time=impact_time,
+        qa_report=qa_payload,
     )
+
+
+def measure_audio_qc(audio_path: str) -> dict:
+    """Measure real BS.1770 loudness, LRA, True Peak (dBTP), sample rate, and channels via FFmpeg."""
+    probe_raw = _run_cmd(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=sample_rate,channels:format=duration",
+            "-of",
+            "json",
+            audio_path,
+        ]
+    )
+    probe = json.loads(probe_raw)
+    stream = (probe.get("streams") or [{}])[0]
+    sample_rate = int(stream.get("sample_rate", 0) or 0)
+    channels = int(stream.get("channels", 0) or 0)
+    duration_sec = float((probe.get("format") or {}).get("duration", 0.0) or 0.0)
+
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostats",
+            "-i",
+            audio_path,
+            "-af",
+            "ebur128=peak=true",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"FFmpeg ebur128 QC failed: {proc.stderr[-600:]}")
+
+    stderr = proc.stderr
+    summary = stderr.split("Summary:")[-1] if "Summary:" in stderr else stderr
+
+    m_i = re.search(r"I:\s*([-+]?\d+(?:\.\d+)?)\s*LUFS", summary)
+    m_lra = re.search(r"LRA:\s*([-+]?\d+(?:\.\d+)?)\s*LU", summary)
+    m_tp = re.search(r"True peak:\s*(?:\n|\r\n)?\s*Peak:\s*([-+]?\d+(?:\.\d+)?)\s*dBFS", summary)
+
+    integrated_lufs = float(m_i.group(1)) if m_i else None
+    lra_lu = float(m_lra.group(1)) if m_lra else None
+    true_peak_dbtp = float(m_tp.group(1)) if m_tp else None
+
+    issues: list[str] = []
+    warnings: list[str] = []
+
+    if duration_sec <= 0.1:
+        issues.append(f"Invalid or silent duration: {duration_sec:.3f}s")
+    if sample_rate != SAMPLE_RATE:
+        issues.append(f"Sample rate {sample_rate} Hz does not match required {SAMPLE_RATE} Hz")
+    if true_peak_dbtp is None:
+        issues.append("Could not measure BS.1770 True Peak (dBTP)")
+    elif true_peak_dbtp > -1.0:
+        issues.append(f"True Peak {true_peak_dbtp:.1f} dBTP exceeds -1.0 dBTP safety ceiling (clipping risk)")
+
+    if integrated_lufs is not None and not (-17.0 <= integrated_lufs <= -12.5):
+        warnings.append(
+            f"Integrated loudness {integrated_lufs:.1f} LUFS is outside YouTube Shorts practical target (-16 to -14 LUFS)"
+        )
+    if lra_lu is not None and lra_lu < 2.0:
+        warnings.append(f"LRA {lra_lu:.1f} LU is overly flat/compressed (target natural factual dialogue <= 6 LU)")
+    elif lra_lu is not None and lra_lu > 8.0:
+        warnings.append(f"LRA {lra_lu:.1f} LU may have too much dynamic swing for mobile Shorts playback")
+
+    return {
+        "path": audio_path,
+        "duration_sec": round(duration_sec, 4),
+        "sample_rate": sample_rate,
+        "channels": channels,
+        "integrated_lufs": integrated_lufs,
+        "lra_lu": lra_lu,
+        "true_peak_dbtp": true_peak_dbtp,
+        "issues": issues,
+        "warnings": warnings,
+        "passed": len(issues) == 0,
+    }
