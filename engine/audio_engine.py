@@ -17,6 +17,7 @@ from engine.config import CHANNELS, GROQ_WHISPER_MODEL, PHONETIC_MAP_BHARAT
 
 SAMPLE_RATE = 48000
 _KOKORO_PIPELINE = None
+_CHATTERBOX_MLX_MODELS: dict[str, object] = {}
 
 
 def apply_phonetic_map(text: str, channel_key: str) -> str:
@@ -59,6 +60,24 @@ def _get_kokoro_pipeline():
 
         _KOKORO_PIPELINE = KPipeline(lang_code="a")
     return _KOKORO_PIPELINE
+
+
+def _get_chatterbox_mlx_model(model_id: str):
+    if model_id not in _CHATTERBOX_MLX_MODELS:
+        from mlx_audio.tts.utils import load_model
+
+        _CHATTERBOX_MLX_MODELS[model_id] = load_model(model_id)
+    return _CHATTERBOX_MLX_MODELS[model_id]
+
+
+def _normalize_spoken_for_clone(text: str) -> str:
+    t = (text or "").replace("\u2011", "-").replace("\u202f", " ").replace("\u00a0", " ")
+    t = re.sub(r"(\d+)\s*-\s*(\d+)\s*%", r"\1 to \2 percent", t)
+    t = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"\1 percent", t)
+    t = re.sub(r"\bkg[\s-]*force\b", "kilogram-force", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(\d+(?:\.\d+)?)\s*kN\b", r"\1 kilonewtons", t)
+    t = re.sub(r"\b(\d+(?:\.\d+)?)\s*kg\b", r"\1 kilograms", t)
+    return re.sub(r"\s+", " ", t).strip()
 
 
 def _strip_dead_air(in_wav: str, out_wav: str) -> float:
@@ -120,7 +139,65 @@ async def synthesize_beat_wav(
     raw_wav = str(work_dir / f"beat_{beat_idx:02d}_raw.wav")
     clean_wav = str(work_dir / f"beat_{beat_idx:02d}_clean.wav")
 
-    if cfg["tts_engine"] == "edge":
+    synthesized_chatterbox = False
+    if cfg["tts_engine"] == "chatterbox_mlx":
+        ref_path = Path(os.getenv("VOICE_REF_PATH", cfg.get("voice_ref_path", ""))).expanduser()
+        if ref_path.exists():
+            try:
+                import soundfile as sf
+
+                model_id = cfg.get("chatterbox_model", "mlx-community/chatterbox-fp16")
+                model = _get_chatterbox_mlx_model(model_id)
+                model_sr = int(getattr(model, "sample_rate", 24000))
+                spoken = _normalize_spoken_for_clone(tts_text)
+                gen_kwargs = {
+                    "text": spoken,
+                    "ref_audio": str(ref_path),
+                    "lang_code": "en",
+                    "exaggeration": float(prosody.get("exaggeration", 0.52)),
+                    "cfg_weight": float(prosody.get("cfg_weight", 0.64)),
+                }
+                try:
+                    results = model.generate(**gen_kwargs)
+                except TypeError:
+                    results = model.generate(text=spoken, ref_audio=str(ref_path), lang_code="en")
+
+                chunks = [
+                    np.asarray(res.audio, dtype=np.float32).reshape(-1)
+                    for res in results
+                    if np.asarray(res.audio).size > 0
+                ]
+                if not chunks:
+                    raise RuntimeError("Chatterbox MLX returned empty audio.")
+                cb_wav = str(work_dir / f"beat_{beat_idx:02d}_cb.wav")
+                sf.write(cb_wav, np.concatenate(chunks), model_sr)
+                af = "highpass=f=75,volume=-1.5dB" if (beat.beat_type == "pattern_break" or beat.bgm_mute_drop) else "highpass=f=75"
+                _run_cmd(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-i",
+                        cb_wav,
+                        "-af",
+                        af,
+                        "-ar",
+                        str(SAMPLE_RATE),
+                        "-ac",
+                        "1",
+                        "-c:a",
+                        "pcm_s16le",
+                        raw_wav,
+                    ]
+                )
+                synthesized_chatterbox = True
+            except Exception as exc:
+                print(f"[Audio] Chatterbox MLX unavailable on beat {beat_idx} ({exc}); falling back.")
+        else:
+            print(f"[Audio] Voice reference missing at {ref_path}; falling back from Chatterbox MLX.")
+
+    if synthesized_chatterbox:
+        pass
+    elif cfg["tts_engine"] == "edge":
         tmp_mp3 = str(work_dir / f"beat_{beat_idx:02d}.mp3")
         comm = edge_tts.Communicate(
             text=tts_text,
@@ -569,24 +646,206 @@ def mix_audio_with_mute_drop(
     return out_master_wav
 
 
+VOICEOVER_DIR = Path("voiceovers")
+VOICEOVER_EXTS = (".wav", ".m4a", ".mp3", ".aac", ".flac", ".ogg")
+
+
+def find_human_voiceover(
+    topic_slug: str,
+    explicit_path: Optional[str] = None,
+    voiceover_dir: Path = VOICEOVER_DIR,
+) -> Optional[Path]:
+    """Locate a human voiceover recording by explicit path, VOICEOVER_PATH env, or voiceovers/<slug>.*."""
+    candidate_raw = (explicit_path or os.getenv("VOICEOVER_PATH", "")).strip()
+    if candidate_raw:
+        p = Path(candidate_raw).expanduser()
+        if not p.exists():
+            raise FileNotFoundError(f"Human voiceover not found at {p}")
+        return p
+
+    if topic_slug and voiceover_dir.exists():
+        for ext in VOICEOVER_EXTS:
+            p = voiceover_dir / f"{topic_slug}{ext}"
+            if p.exists():
+                return p
+    return None
+
+
+def clean_human_voiceover(in_audio: str, out_wav: str) -> float:
+    """Convert any Mac/phone voice recording (.m4a/.wav/.mp3) to clean 48kHz mono PCM."""
+    afilter = (
+        "highpass=f=80,"
+        "afftdn=nf=-25,"
+        "silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB:detection=peak,"
+        "areverse,"
+        "silenceremove=start_periods=1:start_duration=0:start_threshold=-45dB:detection=peak,"
+        "areverse"
+    )
+    _run_cmd(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            in_audio,
+            "-af",
+            afilter,
+            "-ar",
+            str(SAMPLE_RATE),
+            "-ac",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            out_wav,
+        ]
+    )
+    dur = probe_duration(out_wav)
+    if dur < 0.5:
+        _run_cmd(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                in_audio,
+                "-ar",
+                str(SAMPLE_RATE),
+                "-ac",
+                "1",
+                "-c:a",
+                "pcm_s16le",
+                out_wav,
+            ]
+        )
+        dur = probe_duration(out_wav)
+    return dur
+
+
+def align_beats_to_words(
+    beats: list[ScriptBeat],
+    words: list[WordTimestamp],
+    total_duration: float,
+) -> list[BeatTiming]:
+    """Align script beats monotonically onto Whisper word timestamps for a continuous human voiceover."""
+    if not beats:
+        return []
+
+    word_counts = [
+        max(1, len([t for t in beat.display_text.split() if _norm_token(t)]))
+        for beat in beats
+    ]
+    total_script_words = sum(word_counts)
+
+    if not words:
+        timings: list[BeatTiming] = []
+        cursor = 0.0
+        for idx, (beat, wc) in enumerate(zip(beats, word_counts)):
+            share = total_duration * (wc / total_script_words)
+            end_t = total_duration if idx == len(beats) - 1 else min(total_duration, cursor + share)
+            timings.append(
+                BeatTiming(
+                    beat_index=idx,
+                    beat_type=beat.beat_type,
+                    display_text=beat.display_text,
+                    start=round(cursor, 4),
+                    end=round(max(cursor + 0.05, end_t), 4),
+                    bgm_mute_drop=beat.bgm_mute_drop,
+                )
+            )
+            cursor = end_t
+        return timings
+
+    n_words = len(words)
+    norm_words = [_norm_token(w.word) for w in words]
+    beat_start_word_idx: list[int] = [0]
+    cum_script_words = 0
+
+    for idx in range(1, len(beats)):
+        cum_script_words += word_counts[idx - 1]
+        expected_idx = int(round((cum_script_words / total_script_words) * n_words))
+        min_idx = min(n_words - 1, beat_start_word_idx[-1] + 1)
+        max_idx = max(min_idx, n_words - (len(beats) - idx))
+        expected_idx = max(min_idx, min(max_idx, expected_idx))
+
+        beat_tokens = [_norm_token(t) for t in beats[idx].display_text.split() if _norm_token(t)]
+        probe_tokens = beat_tokens[:3]
+        best_idx = expected_idx
+        best_score = -1.0
+
+        search_lo = max(min_idx, expected_idx - 10)
+        search_hi = min(max_idx, expected_idx + 10)
+        if probe_tokens:
+            for cand in range(search_lo, search_hi + 1):
+                matches = sum(
+                    1
+                    for k, tok in enumerate(probe_tokens)
+                    if cand + k < n_words and norm_words[cand + k] == tok
+                )
+                if matches > 0:
+                    dist_penalty = abs(cand - expected_idx) * 0.05
+                    score = matches - dist_penalty
+                    if score > best_score:
+                        best_score = score
+                        best_idx = cand
+        beat_start_word_idx.append(best_idx)
+
+    timings = []
+    for idx, beat in enumerate(beats):
+        w_start_i = beat_start_word_idx[idx]
+        w_end_i = (beat_start_word_idx[idx + 1] - 1) if idx + 1 < len(beats) else (n_words - 1)
+        w_end_i = max(w_start_i, min(n_words - 1, w_end_i))
+
+        start_t = 0.0 if idx == 0 else words[w_start_i].start
+        if idx + 1 < len(beats):
+            next_start = words[beat_start_word_idx[idx + 1]].start
+            end_t = max(words[w_end_i].end, next_start)
+        else:
+            end_t = total_duration
+
+        start_t = max(0.0, min(total_duration, start_t))
+        end_t = max(start_t + 0.05, min(total_duration, end_t))
+        timings.append(
+            BeatTiming(
+                beat_index=idx,
+                beat_type=beat.beat_type,
+                display_text=beat.display_text,
+                start=round(start_t, 4),
+                end=round(end_t, 4),
+                bgm_mute_drop=beat.bgm_mute_drop,
+            )
+        )
+    return timings
+
+
 async def build_audio_package(
     script: ViralScript,
     channel_key: str,
     work_dir: Path,
+    voiceover_path: Optional[str] = None,
 ) -> AudioPackage:
     work_dir.mkdir(parents=True, exist_ok=True)
-    beat_wavs: list[tuple[str, float]] = []
+    human_vo = find_human_voiceover(script.topic_slug, explicit_path=voiceover_path)
 
-    print(f"[Audio] Synthesizing {len(script.beats)} beats individually for '{CHANNELS[channel_key]['name']}'...")
-    for idx, beat in enumerate(script.beats):
-        wav_path, dur = await synthesize_beat_wav(beat, channel_key, idx, work_dir)
-        beat_wavs.append((wav_path, dur))
-        print(f"  [Beat {idx} | {beat.beat_type}] {dur:.2f}s — {beat.display_text}")
+    if human_vo is not None:
+        print(f"[Audio] Using human voiceover '{human_vo}' for '{CHANNELS[channel_key]['name']}'...")
+        voice_only_wav = str(work_dir / "voice_only.wav")
+        total_dur = clean_human_voiceover(str(human_vo), voice_only_wav)
+        words = transcribe_with_whisper(voice_only_wav, script.full_display_text, work_dir)
+        beat_timings = align_beats_to_words(script.beats, words, total_dur)
+        for bt in beat_timings:
+            print(f"  [Beat {bt.beat_index} | {bt.beat_type}] {bt.start:.2f}s->{bt.end:.2f}s — {bt.display_text}")
+    else:
+        beat_wavs: list[tuple[str, float]] = []
 
-    voice_only_wav, beat_timings, total_dur = concatenate_beats_with_contrast_gaps(
-        script.beats, beat_wavs, work_dir
-    )
-    words = transcribe_with_whisper(voice_only_wav, script.full_display_text, work_dir)
+        print(f"[Audio] Synthesizing {len(script.beats)} beats individually for '{CHANNELS[channel_key]['name']}'...")
+        for idx, beat in enumerate(script.beats):
+            wav_path, dur = await synthesize_beat_wav(beat, channel_key, idx, work_dir)
+            beat_wavs.append((wav_path, dur))
+            print(f"  [Beat {idx} | {beat.beat_type}] {dur:.2f}s — {beat.display_text}")
+
+        voice_only_wav, beat_timings, total_dur = concatenate_beats_with_contrast_gaps(
+            script.beats, beat_wavs, work_dir
+        )
+        words = transcribe_with_whisper(voice_only_wav, script.full_display_text, work_dir)
+
     mute_window, impact_time = locate_pattern_break_timing(beat_timings, words, total_dur)
 
     bgm_wav = ensure_bgm_wav(channel_key, total_dur, work_dir)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
+from engine import ViralScript
 from engine.audio_engine import build_audio_package
 from engine.config import CHANNELS, pick_bgm_track
 from engine.metadata_engine import VideoMetadataPackage, build_channel_metadata
@@ -204,12 +206,18 @@ async def run_pipeline_once(
         print(f"[Topic Queue] No unused queued topics left for '{channel_key}'; falling back to LLM topic selection.")
 
     bgm_track = pick_bgm_track(channel_key, db_path=db_path)
-    script = generate_viral_script(
-        channel_key,
-        past_slugs=past_slugs,
-        topic_override=queued_topic,
-        db_path=db_path,
-    )
+    script_json_path = os.getenv("SCRIPT_JSON_PATH", "").strip()
+    if script_json_path:
+        script_file = Path(script_json_path).expanduser()
+        script = ViralScript.model_validate_json(script_file.read_text(encoding="utf-8"))
+        print(f"[Script] Loaded pre-generated script '{script.topic_slug}' from {script_file}.")
+    else:
+        script = generate_viral_script(
+            channel_key,
+            past_slugs=past_slugs,
+            topic_override=queued_topic,
+            db_path=db_path,
+        )
     if run_record is not None:
         run_record.update(
             {
@@ -218,11 +226,17 @@ async def run_pipeline_once(
                 "bgm_track": bgm_track,
                 "source_note": script.source_note,
                 "title": script.topic_title,
-                "queued_topic_used": bool(queued_topic),
+                "queued_topic_used": bool(queued_topic) and not bool(script_json_path),
             }
         )
 
-    audio_pkg = await build_audio_package(script, channel_key, work_dir / "audio")
+    voiceover_path = os.getenv("VOICEOVER_PATH", "").strip() or None
+    audio_pkg = await build_audio_package(
+        script,
+        channel_key,
+        work_dir / "audio",
+        voiceover_path=voiceover_path,
+    )
 
     out_mp4 = str(work_dir / "final_short.mp4")
     render_res = await compose_3layer_video(
@@ -308,8 +322,14 @@ def main() -> None:
             result = asyncio.run(
                 run_pipeline_once(ch, work, dry_run=dry_run, run_record=run_record)
             )
-            if not dry_run:
-                slug = run_record.get("slug") or f"{ch}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+            slug = run_record.get("slug") or f"{ch}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+            if dry_run:
+                out_dir = Path("output")
+                out_dir.mkdir(parents=True, exist_ok=True)
+                saved_preview = out_dir / f"{slug}_preview.mp4"
+                shutil.copy2(result, saved_preview)
+                result = str(saved_preview)
+            else:
                 record_upload(
                     conn,
                     channel_key=ch,

@@ -270,8 +270,10 @@ CHANNELS = {
     "engineered": {
         "name": "Engineered Truth",
         "token_path": "tokens/token_engineered.json",
-        "tts_engine": "kokoro",
+        "tts_engine": "chatterbox_mlx",
         "voice": "am_michael",
+        "voice_ref_path": "voiceovers/my_voice_ref.wav",
+        "chatterbox_model": "mlx-community/chatterbox-fp16",
         "bgm_mood": "tech",
         "bgm_pool": BGM_TRACK_POOLS["engineered"],
         "theme": "carbon_cyan",
@@ -279,11 +281,11 @@ CHANNELS = {
         "brand": CHANNEL_BRAND_TOKENS["engineered"],
         "hashtags": CHANNEL_HASHTAGS["engineered"],
         "beat_prosody": {
-            "anchor_hook": {"speed": 1.08, "pitch_factor": 1.02},
-            "false_assumption": {"speed": 1.02, "pitch_factor": 1.00},
-            "pattern_break": {"speed": 0.92, "pitch_factor": 0.97},
-            "mechanism": {"speed": 1.01, "pitch_factor": 1.00},
-            "worldview_flip": {"speed": 1.04, "pitch_factor": 1.01},
+            "anchor_hook": {"speed": 1.08, "pitch_factor": 1.02, "exaggeration": 0.62, "cfg_weight": 0.62},
+            "false_assumption": {"speed": 1.02, "pitch_factor": 1.00, "exaggeration": 0.45, "cfg_weight": 0.68},
+            "pattern_break": {"speed": 0.92, "pitch_factor": 0.97, "exaggeration": 0.38, "cfg_weight": 0.58},
+            "mechanism": {"speed": 1.01, "pitch_factor": 1.00, "exaggeration": 0.52, "cfg_weight": 0.65},
+            "worldview_flip": {"speed": 1.04, "pitch_factor": 1.01, "exaggeration": 0.60, "cfg_weight": 0.64},
         },
         "niche_prompt": (
             "Real-world engineering, ISRO spaceflight, railways, aviation, materials science, and hardware/software systems. "

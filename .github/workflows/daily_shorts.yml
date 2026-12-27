@@ -3,10 +3,8 @@ name: Automated YPP-Safe YouTube Shorts
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 0 * * *'   # 05:47 IST
-    - cron: '17 6 * * *'   # 11:47 IST
-    - cron: '17 11 * * *'  # 16:47 IST
-    - cron: '17 15 * * *'  # 20:47 IST
+    - cron: '17 6 * * *'   # 11:47 IST (Bharat Unfolded)
+    - cron: '17 15 * * *'  # 20:47 IST (Bharat Unfolded)
 
 permissions:
   contents: write
@@ -42,8 +40,9 @@ jobs:
           echo '${{ secrets.YT_TOKEN_BHARAT_JSON }}' > tokens/token_bharat.json
           echo '${{ secrets.YT_TOKEN_ENGINEERED_JSON }}' > tokens/token_engineered.json
 
-      - name: Generate & Upload 1 Short
+      - name: Generate & Upload 1 Short (Bharat Unfolded)
         env:
+          FORCE_CHANNEL: bharat
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
